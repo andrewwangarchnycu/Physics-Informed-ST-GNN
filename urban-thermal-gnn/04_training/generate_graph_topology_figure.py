@@ -116,7 +116,7 @@ def main(sid: int):
         Line2D([0], [0], color="#d9822b", lw=1.2, alpha=0.6, label="毗鄰邊（Contiguity Edge，KNN）"),
         Line2D([0], [0], color="#7b3fa0", lw=1.4, ls="--", label="語義邊（Semantic Edge，全連接）"),
     ]
-    axA.legend(handles=legend_a, loc="lower left", fontsize=7.3, framealpha=0.9)
+    # 圖例置於「空氣節點特徵（9 維）」框格正下方、左右邊緣對齊，見該框格定義處。
 
     # ── Panel (b)：左下 40×40 公尺象限放大 ──────────────────────
     in_win = (sensor_pts[:, 0] <= half) & (sensor_pts[:, 1] <= half)
@@ -151,25 +151,53 @@ def main(sid: int):
     ]
     axB.legend(handles=legend_b, loc="upper left", fontsize=7.5, framealpha=0.9)
 
-    feature_text = (
-        "空氣節點特徵（9 維）\n"
-        "－－－－－－－－－－－－－－－\n"
-        "[0] 氣溫正規化（Ta norm）\n"
-        "[1] 平均輻射溫度正規化（MRT norm）\n"
-        "[2] 風速正規化（va norm）\n"
-        "[3] 相對濕度正規化（RH norm）\n"
-        "[4] 天空可見率（SVF）\n"
-        "[5] 陰影旗標（Shadow）\n"
-        "[6] 建物高度正規化（Bh/50）\n"
-        "[7] 樹木高度正規化（Th/12）\n"
-        "[8] 地表溫度正規化（Ts norm，V2）"
-    )
-    axB.text(1.03, 0.98, feature_text, transform=axB.transAxes,
-             fontsize=8.2, va="top", ha="left",
-             bbox=dict(boxstyle="round,pad=0.5", facecolor="#f7f4ef", edgecolor="gray"))
+    # 左右對齊：左欄「[索引] 中文特徵名稱」、右欄「英文縮寫」各自獨立左對齊成一直行，
+    # 而非單一字串塊（中英文混排寬度不一，原版右緣參差不齊）。
+    feature_rows = [
+        ("[0] 氣溫正規化", "Ta norm"),
+        ("[1] 平均輻射溫度正規化", "MRT norm"),
+        ("[2] 風速正規化", "va norm"),
+        ("[3] 相對濕度正規化", "RH norm"),
+        ("[4] 天空可見率", "SVF"),
+        ("[5] 陰影旗標", "Shadow"),
+        ("[6] 建物高度正規化", "Bh/50"),
+        ("[7] 樹木高度正規化", "Th/12"),
+        ("[8] 地表溫度正規化", "Ts norm，V2"),
+    ]
+    x0, x_label, x_eng = 1.03, 1.03, 1.34
+    y0, dy = 0.98, 0.082
+    box_h = 0.055 + dy * (len(feature_rows) + 1) + 0.04
+    axB.add_patch(plt.Rectangle((x0 - 0.02, y0 - box_h), 0.53, box_h,
+                                 transform=axB.transAxes, clip_on=False,
+                                 facecolor="#f7f4ef", edgecolor="gray", zorder=9))
+    axB.text(x_label, y0, "空氣節點特徵（9 維）", transform=axB.transAxes,
+             fontsize=8.4, fontweight="bold", va="top", ha="left", zorder=10)
+    axB.text(x_label, y0 - dy, "－" * 15, transform=axB.transAxes,
+             fontsize=8.2, va="top", ha="left", zorder=10)
+    for i, (label, eng) in enumerate(feature_rows):
+        y = y0 - dy * (i + 2)
+        axB.text(x_label, y, label, transform=axB.transAxes,
+                  fontsize=8.2, va="top", ha="left", zorder=10)
+        axB.text(x_eng, y, f"（{eng}）", transform=axB.transAxes,
+                  fontsize=8.2, va="top", ha="left", zorder=10)
 
     fig.suptitle("異質圖拓樸全域視角（真實訓練資料場景 10）", fontsize=13, fontweight="bold")
     fig.tight_layout(rect=[0, 0, 0.88, 0.95])
+
+    # (a) 之圖例：置於「空氣節點特徵（9 維）」框格正下方，左右邊緣與該框格對齊。
+    # tight_layout 定案後才把 axB.transAxes 座標換算成 fig.transFigure 座標，
+    # 改用 fig.legend（而非掛在 axB 上的第二個 Legend artist）以確保
+    # savefig(bbox_inches="tight") 能正確把它納入版面、不被裁切。
+    box_left, box_w = x0 - 0.02, 0.53
+    fig.canvas.draw()
+    inv = fig.transFigure.inverted()
+    fx_left, fy_bottom = inv.transform(axB.transAxes.transform((box_left, y0 - box_h)))
+    fx_right, _ = inv.transform(axB.transAxes.transform((box_left + box_w, y0 - box_h)))
+    gap = 0.012
+    fig.legend(handles=legend_a, loc="upper left",
+               bbox_to_anchor=(fx_left, fy_bottom - gap, fx_right - fx_left, 0.001),
+               bbox_transform=fig.transFigure, mode="expand",
+               fontsize=7.3, framealpha=0.9, ncol=1)
     out = HERE / "figures" / "fig_geo5_graph_topology.png"
     fig.savefig(out, dpi=200, bbox_inches="tight")
     print(f"[fig] saved {out} (scene #{sid}, N_air={N_air}, N_obj={N_obj}, trees={len(trees)})")

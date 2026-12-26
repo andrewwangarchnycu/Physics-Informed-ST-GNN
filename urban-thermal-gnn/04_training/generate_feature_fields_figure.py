@@ -124,15 +124,32 @@ for ci, (key, title, cmap, _) in enumerate(COLS):
 
         vals = DATA[key] if DATA[key].ndim == 1 else DATA[key][ti]
         vmin, vmax = norms[key]
-        sc = ax.scatter(sensor_pts[:, 0], sensor_pts[:, 1], c=vals, cmap=cmap,
-                         vmin=vmin, vmax=vmax, s=9, zorder=2, edgecolors="none")
+        # heatmap: Delaunay-triangulated contour fill over the real sensor grid
+        # (consistent with generate_v5_heatmap_grid.py's house style), replacing
+        # the earlier discrete per-node scatter dots. Levels are fixed to the
+        # shared column-wide [vmin, vmax] range explicitly (rather than an
+        # integer count) so panels whose own data is near-uniform (e.g. Ta,
+        # which is driven by a single real IoT reading per hour and is
+        # therefore spatially ~constant within one timestep) still render
+        # against the same absolute colour scale as the rest of the column,
+        # instead of tricontourf auto-deriving a degenerate micro-range from
+        # that single panel's near-zero local spread.
+        levels = np.linspace(vmin, vmax, 25) if vmax > vmin else 25
+        # extend="both": a panel whose (near-)constant value sits exactly on
+        # the outermost level boundary (e.g. Ta at a timestep very close to
+        # the column's max/min) would otherwise be left unfilled by
+        # tricontourf, since contourf fills *between* levels and a field
+        # sitting exactly at the last boundary has no such interval.
+        sc = ax.tricontourf(sensor_pts[:, 0], sensor_pts[:, 1], vals,
+                             levels=levels, cmap=cmap, vmin=vmin, vmax=vmax,
+                             extend="both", zorder=2)
         mappables[ci] = sc
 
         shadow_t = in_shadow if in_shadow.ndim == 1 else in_shadow[ti]
         sm = shadow_t.astype(bool)
         if sm.any():
-            ax.scatter(sensor_pts[sm, 0], sensor_pts[sm, 1], c="black", s=3.5,
-                       zorder=4, alpha=0.55)
+            ax.scatter(sensor_pts[sm, 0], sensor_pts[sm, 1], c="black", s=3.0,
+                       zorder=4, alpha=0.45, linewidths=0)
 
         ax.set_aspect("equal")
         ax.set_xlim(sensor_pts[:, 0].min() - 2, sensor_pts[:, 0].max() + 2)

@@ -181,6 +181,18 @@ def _shoelace_area(pts: List[Tuple[float, float]]) -> float:
     )
 
 
+def _ensure_ccw(pts: List[Tuple[float, float]]) -> List[Tuple[float, float]]:
+    """OSM way node order is whatever the original mapper drew (no winding
+    convention enforced), unlike every other polygon this app produces —
+    rect footprints (chromosome.py), free-form star polygons, and the site
+    boundary (constraints.py _site_polygon_ccw) are all always CCW under
+    the x=east/local-x, y=north/local-y convention. Reverse CW input so
+    imported footprints/zones match that invariant (matters for anything
+    downstream that derives an outward normal from winding, e.g.
+    geom.ts offsetPolygon for arcades)."""
+    return pts if _shoelace_area(pts) > 0 else list(reversed(pts))
+
+
 # ────────────────────────────────────────────────────────────────
 # OSMLoader
 # ────────────────────────────────────────────────────────────────
@@ -265,22 +277,35 @@ class OSMLoader:
         >;
         out skel qt;
         """
-        try:
-            api = overpy.Overpass()
-            self._result  = api.query(query)
-            self._fetched = True
-            n_ways = len(self._result.ways)
-            print(f"  [OSMLoader] {n_ways} ways fetched "
-                  f"(S={s:.4f} W={w:.4f} N={n:.4f} E={e:.4f})")
-            return True
-        except Exception as exc:
-            warnings.warn(
-                f"[OSMLoader] Overpass query failed: {exc}\n"
-                "Procedural geometry generation will be used."
-            )
-            self._result  = None
-            self._fetched = True
-            return False
+        # Try the default mirror first, then a couple of known-good public
+        # mirrors — some networks/proxies return HTTP 406 against
+        # overpass-api.de specifically (observed: default client headers
+        # rejected) while a different mirror on the same query succeeds, so
+        # a single hardcoded endpoint isn't reliable across environments.
+        last_exc: Exception | None = None
+        for url in (None,  # overpy's own default (overpass-api.de)
+                    "https://overpass.kumi.systems/api/interpreter",
+                    "https://lz4.overpass-api.de/api/interpreter"):
+            try:
+                api = overpy.Overpass(url=url) if url else overpy.Overpass()
+                self._result  = api.query(query)
+                self._fetched = True
+                n_ways = len(self._result.ways)
+                print(f"  [OSMLoader] {n_ways} ways fetched via "
+                      f"{url or 'overpass-api.de (default)'} "
+                      f"(S={s:.4f} W={w:.4f} N={n:.4f} E={e:.4f})")
+                return True
+            except Exception as exc:
+                last_exc = exc
+                continue
+
+        warnings.warn(
+            f"[OSMLoader] Overpass query failed on all mirrors: {last_exc}\n"
+            "Procedural geometry generation will be used."
+        )
+        self._result  = None
+        self._fetched = True
+        return False
 
     @property
     def has_data(self) -> bool:
@@ -324,8 +349,18 @@ class OSMLoader:
             except Exception:
                 continue
 
+            # OSM ways for closed rings repeat the first node as the last
+            # (way.nodes[0] == way.nodes[-1]) — drop the duplicate so
+            # downstream polygon code (shoelace area, buildShape/extrude on
+            # the frontend) doesn't see a degenerate zero-length closing
+            # edge, matching every other polygon this app produces.
+            if len(local_pts) > 1 and local_pts[0] == local_pts[-1]:
+                local_pts = local_pts[:-1]
+
             if len(local_pts) < 3:
                 continue
+
+            local_pts = _ensure_ccw(local_pts)
 
             area = abs(_shoelace_area(local_pts))
             if area < min_area_m2:
@@ -399,8 +434,13 @@ class OSMLoader:
             except Exception:
                 continue
 
+            if len(local_pts) > 1 and local_pts[0] == local_pts[-1]:
+                local_pts = local_pts[:-1]
+
             if len(local_pts) < 3:
                 continue
+
+            local_pts = _ensure_ccw(local_pts)
 
             zones.setdefault(material, []).append(
                 [list(pt) for pt in local_pts]

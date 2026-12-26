@@ -4,8 +4,12 @@ generate_street_crosssection_figure.py
 Street/urban cross-section schematic requested by the thesis committee for
 Thesis_GIA chapter 3 (sec:framework / sec:graph_construction): a side-view
 diagram showing solar angle, building shadow, tree shade, and pedestrian
-UTCI thermal-stress geometry together with the multi-height air-node
-sampling used by the heterogeneous graph.
+UTCI thermal-stress geometry together with the fixed-height, evenly-spaced
+air-node sampling actually used by the heterogeneous graph (single 1.5m
+pedestrian-height plane, real-scene grid spacing of 4m -- see
+build_sensor_grid() in 01_data_generation/scripts/12_build_honeybee_model_v5.py;
+air nodes are NOT sampled at multiple vertical heights, corrected from an
+earlier draft that mistakenly showed a multi-height column).
 
 House style: matches fig_overview_pistgnn_white.png -- white background,
 black-outlined geometry, bold black bilingual-adjacent labels, grayscale
@@ -68,8 +72,8 @@ ax.plot([-2, 32], [0, 0], color="#555555", linewidth=1.2)
 b1 = Rectangle((0, 0), 6, 14, facecolor=C_BLDG, edgecolor="black", linewidth=1.1)
 b2 = Rectangle((24, 0), 6, 9, facecolor=C_BLDG, edgecolor="black", linewidth=1.1)
 ax.add_patch(b1); ax.add_patch(b2)
-ax.text(3, 14.5, "建築 A（高層）", ha="center", fontsize=9, fontweight="bold")
-ax.text(27, 9.5, "建築 B（低層）", ha="center", fontsize=9, fontweight="bold")
+ax.text(3, 14.5, "建築 A", ha="center", fontsize=9, fontweight="bold")
+ax.text(27, 9.5, "建築 B", ha="center", fontsize=9, fontweight="bold")
 
 # ── street tree with canopy ──
 tree_x, tree_trunk_h, canopy_r = 14.0, 2.2, 2.3
@@ -78,8 +82,9 @@ canopy_cy = tree_trunk_h + canopy_r * 0.75
 ax.add_patch(Circle((tree_x, canopy_cy), canopy_r, facecolor=C_TREE, edgecolor="#3f5c33", alpha=0.85, linewidth=1.0))
 ax.text(tree_x, canopy_cy + canopy_r + 0.6, "喬木冠層\n（樹蔭）", ha="center", fontsize=8.5, color=TEXT_MAIN, fontweight="bold")
 
-# ── sun and incoming solar rays at a low afternoon angle ──
-sun_x, sun_y = 2.5, 15.3
+# ── sun and incoming solar rays at a low afternoon angle (sun sits at the
+# upper-right, consistent with rays travelling down-left onto building A) ──
+sun_x, sun_y = 29.5, 15.3
 ax.add_patch(Circle((sun_x, sun_y), 0.55, facecolor=C_SUN, edgecolor="black", linewidth=1.0, zorder=6))
 ax.text(sun_x, sun_y + 0.9, "太陽", ha="center", fontsize=8.5, color=TEXT_MAIN, fontweight="bold")
 
@@ -93,13 +98,13 @@ for start_x in [9, 15, 21, 29]:
                                   linewidth=1.1, color=C_SUN, alpha=0.85, linestyle="--"))
 ax.annotate("", xy=(6, 8), xytext=(6, 14),
             arrowprops=dict(arrowstyle="-", color="none"))
-ax.text(6.6, 12.3, r"太陽仰角 $\theta_{sun}$", fontsize=8.5, color=TEXT_MAIN, fontweight="bold", rotation=-35)
+ax.text(6.6, 12.3, r"太陽仰角 $\theta_{sol}$", fontsize=8.5, color=TEXT_MAIN, fontweight="bold", rotation=-35)
 
 # ── building A cast shadow on the ground (dark band to the right of A) ──
 shadow_end = 6 + 14.0 / np.tan(np.radians(sun_angle_deg))
 shadow_end = min(shadow_end, 24)
 ax.add_patch(Rectangle((6, 0), shadow_end - 6, 0.35, facecolor=C_SHADOW, edgecolor="none", alpha=0.75, zorder=2))
-ax.annotate("建築 A 陰影範圍", xy=((6 + shadow_end) / 2, 0.35), xytext=((6 + shadow_end) / 2, 1.6),
+ax.annotate("建築 A 陰影範圍", xy=(10.7, 0.35), xytext=(10.7, 2.9),
             ha="center", fontsize=8.3, color=TEXT_MAIN, fontweight="bold",
             arrowprops=dict(arrowstyle="-|>", color=C_SHADOW, lw=1.0))
 
@@ -122,13 +127,24 @@ ax.annotate("低熱壓力\nUTCI < 32°C\n（樹蔭遮蔽）", xy=(ped2_x, 2.0), 
             fontsize=8.3, color=TEXT_MAIN, fontweight="bold", ha="left",
             arrowprops=dict(arrowstyle="-|>", color="#7a7a7a", lw=1.2, linestyle="--"))
 
-# ── multi-height air-node sampling column (heterogeneous graph air nodes) ──
-air_x = 19.0
-air_heights = [0.5, 3.0, 6.0, 9.0, 12.0]
-for h in air_heights:
-    ax.add_patch(Circle((air_x + 4.5, h), 0.28, facecolor=C_AIR, edgecolor="black", linewidth=0.8, zorder=5))
-ax.plot([air_x + 4.5] * 2, [0.5, 12.0], color=C_AIR, linewidth=1.0, linestyle=":", zorder=4, alpha=0.7)
-ax.text(air_x + 4.5, 13.0, "空氣節點\n（逐高度取樣）", ha="center", fontsize=8.3, color=TEXT_MAIN, fontweight="bold")
+# ── air nodes: single fixed pedestrian-height plane, evenly spaced ──
+air_h = 1.55  # matches pedestrian head height -- same fixed evaluation height
+air_xs = np.arange(6.5, 24.0, 2.6)
+ax.plot([air_xs[0], air_xs[-1]], [air_h, air_h], color=C_AIR, linewidth=1.0, linestyle=":", zorder=4, alpha=0.7)
+for x in air_xs:
+    ax.add_patch(Circle((x, air_h), 0.28, facecolor=C_AIR, edgecolor="black", linewidth=0.8, zorder=5))
+
+# horizontal spacing annotation between the first two nodes
+ax.annotate("", xy=(air_xs[0], air_h + 1.1), xytext=(air_xs[1], air_h + 1.1),
+            arrowprops=dict(arrowstyle="<->", color=TEXT_MAIN, lw=1.0))
+ax.text((air_xs[0] + air_xs[1]) / 2, air_h + 1.5, "空氣節點\n水平間距\n4公尺",
+        ha="center", fontsize=8.3, color=TEXT_MAIN, fontweight="bold")
+
+# vertical fixed-height annotation at the first node
+ax.annotate("", xy=(air_xs[0] - 0.9, 0), xytext=(air_xs[0] - 0.9, air_h),
+            arrowprops=dict(arrowstyle="<->", color=TEXT_MAIN, lw=1.0))
+ax.text(air_xs[0] - 1.5, air_h / 2, "高1.5公尺", ha="center", fontsize=8.3, color=TEXT_MAIN,
+        fontweight="bold", rotation=90)
 
 # ── street canyon aspect ratio annotation H/W ──
 ax.annotate("", xy=(0, -0.9), xytext=(24, -0.9),
@@ -142,7 +158,7 @@ legend_elems = [
     Line2D([0], [0], color=C_SUN, lw=1.6, linestyle="--", label="太陽短波輻射入射角"),
     Line2D([0], [0], marker="s", color="w", markerfacecolor=C_SHADOW, alpha=0.75, markersize=11, label="建築陰影範圍"),
     Line2D([0], [0], marker="s", color="w", markerfacecolor=C_TREE, markersize=11, label="喬木樹蔭範圍"),
-    Line2D([0], [0], marker="o", color="w", markerfacecolor=C_AIR, markeredgecolor="black", markersize=9, label="空氣節點（多高度取樣）"),
+    Line2D([0], [0], marker="o", color="w", markerfacecolor=C_AIR, markeredgecolor="black", markersize=9, label="空氣節點"),
     Line2D([0], [0], marker="o", color="w", markerfacecolor=C_HOT, markeredgecolor="black", markersize=9, label="高熱壓力行人位置"),
     Line2D([0], [0], marker="o", color="w", markerfacecolor=C_COOL, markeredgecolor="black", markersize=9, label="低熱壓力行人位置"),
 ]

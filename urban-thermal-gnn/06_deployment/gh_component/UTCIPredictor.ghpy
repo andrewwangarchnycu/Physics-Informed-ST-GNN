@@ -13,6 +13,20 @@ Input Ports  (exact names must match GH component input ports):
   tree_points       : List<Point3d>   — tree locations
   tree_radii        : List<float>     — tree canopy radius (m)
   tree_heights      : List<float>     — tree height (m)
+  month             : int             — 1-12, default 7 (web app's month slider)
+  wind_speed        : float           — m/s what-if override; 0 or unset = real EPW wind
+  wind_dir          : float           — degrees what-if override (compass bearing)
+  usage_zone_curves  : List<Curve>    — user-drawn usage-intensity zone boundaries
+  usage_zone_weights : List<float>    — weight per zone (>1 busier, <1 quieter, 1.0 neutral)
+  material_zones    : str             — JSON string from MaterialZoneEditor.material_zones
+                                        (accepts either {"zones":{...}} or {mat:[...]} directly)
+  path_curve        : Curve           — pedestrian route (optional; enables path_canopy)
+  path_canopy       : bool            — force full shade/enclosure under path_curve
+  path_canopy_width : float           — canopy width (m), default 3.0
+  arcade_depth      : float           — ground-floor eave/arcade depth (m) applied to
+                                        every building in context_buildings+design_buildings;
+                                        0 or unset = no arcade (matches web app's per-scene
+                                        uniform arcade_depth, not per-building)
   server_url        : str             — WebSocket address
                                         default "ws://localhost:8000/ws"
   run               : bool            — trigger calculation
@@ -22,6 +36,8 @@ Output Ports (exact names must match GH component output ports):
   utci_values   : List<float>   — UTCI per sensor (°C)
   sensor_points : List<Point3d> — sensor locations
   mean_utci     : float         — average UTCI (°C)
+  mean_utci_weighted : float    — usage-zone-weighted average UTCI (°C); equals
+                                  mean_utci when no usage zones are supplied
   max_utci      : float         — maximum UTCI (°C)
   min_utci      : float         — minimum UTCI (°C)
   status        : str           — status / error message
@@ -179,32 +195,57 @@ def extract_brep_footprint(brep_raw):
     return uniq, height
 
 
-def geometry_to_json_payload(site_crv, buildings, tree_pts, tree_r, tree_h):
-    """Convert Rhino geometry to backend JSON payload."""
-    # Site boundary
-    ok, pl = site_crv.TryGetPolyline()
+def _curve_to_pts(crv):
+    """Extract [[x, y], ...] from a Curve (prefers polyline vertices)."""
+    if crv is None:
+        return []
+    ok, pl = crv.TryGetPolyline()
     if ok and pl and pl.Count >= 3:
-        site_pts = [[round(float(pl[i].X), 3), round(float(pl[i].Y), 3)]
-                    for i in range(pl.Count)]
-    else:
-        param_list = site_crv.DivideByCount(40, True)
-        if param_list:
-            site_pts = []
-            for t in param_list:
-                p = site_crv.PointAt(t)
-                site_pts.append([round(float(p.X), 3), round(float(p.Y), 3)])
-        else:
-            site_pts = []
+        return [[round(float(pl[i].X), 3), round(float(pl[i].Y), 3)]
+                for i in range(pl.Count)]
+    param_list = crv.DivideByCount(40, True)
+    if not param_list:
+        return []
+    return [[round(float(crv.PointAt(t).X), 3), round(float(crv.PointAt(t).Y), 3)]
+            for t in param_list]
 
-    # Buildings
+
+def parse_material_zones(raw):
+    """Accepts MaterialZoneEditor's {"zones": {mat: [...]}} output, or a
+    bare {mat: [...]} dict, or None/empty. Returns the {mat: [...]} shape
+    the backend expects (matches web app's payload.ts buildPredictPayload)."""
+    if not raw:
+        return {}
+    try:
+        d = json.loads(raw) if isinstance(raw, str) else raw
+    except Exception:
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    return d.get("zones", d)
+
+
+def geometry_to_json_payload(site_crv, buildings, tree_pts, tree_r, tree_h,
+                              month=None, wind_speed=None, wind_dir=None,
+                              usage_zone_curves=None, usage_zone_weights=None,
+                              material_zones_raw=None,
+                              path_curve=None, path_canopy=False, path_canopy_width=3.0,
+                              arcade_depth=0.0):
+    """Convert Rhino geometry to backend JSON payload."""
+    site_pts = _curve_to_pts(site_crv)
+
+    # Buildings — uniform arcade_depth (0 = off) matches the web app's
+    # per-scene ChromosomeConfig.arcade_depth convention (not per-building;
+    # GH has no natural "which Breps get an arcade" selector beyond that).
     bldgs_json = []
     for b in (buildings or []):
         fp, h = extract_brep_footprint(b)
         if fp and len(fp) >= 3:
             bldgs_json.append({
-                "footprint":   fp,
-                "height":      round(h, 3),
-                "floor_count": max(1, round(h / 3.6)),
+                "footprint":    fp,
+                "height":       round(h, 3),
+                "floor_count":  max(1, round(h / 3.6)),
+                "arcade_depth": float(arcade_depth or 0.0),
             })
 
     # Trees
@@ -217,12 +258,35 @@ def geometry_to_json_payload(site_crv, buildings, tree_pts, tree_r, tree_h):
             "height": round(float(tree_h[i]) if tree_h and i < len(tree_h) else 5.0, 3),
         })
 
-    return {
+    # Usage-intensity zones — paired curve/weight lists, same relationship
+    # as tree_points/tree_radii above (parallel-list GH convention).
+    usage_zones_json = []
+    for i, crv in enumerate(usage_zone_curves or []):
+        pts = _curve_to_pts(crv)
+        if len(pts) >= 3:
+            w = float(usage_zone_weights[i]) if usage_zone_weights and i < len(usage_zone_weights) else 1.0
+            usage_zones_json.append({"polygon": pts, "weight": w})
+
+    payload = {
         "site_boundary":     site_pts,
         "buildings":         bldgs_json,
         "trees":             trees_json,
+        "material_zones":    parse_material_zones(material_zones_raw),
+        "usage_zones":       usage_zones_json,
         "sensor_resolution": 2.0,
+        "month":             int(month) if month else 7,
     }
+    if wind_speed:
+        payload["wind_speed_override"] = float(wind_speed)
+    if wind_dir is not None and wind_dir != "":
+        payload["wind_dir_override"] = float(wind_dir)
+    if path_curve is not None:
+        pts = _curve_to_pts(path_curve)
+        if len(pts) >= 2:
+            payload["path"] = pts
+            payload["path_canopy"] = bool(path_canopy)
+            payload["path_canopy_width"] = float(path_canopy_width or 3.0)
+    return payload
 
 
 # ────────────────────────────────────────────────────────────────
@@ -287,12 +351,13 @@ def create_colored_mesh(sensor_pts_2d, utci_vals, cell_size=_CELL_SIZE):
 # ────────────────────────────────────────────────────────────────
 
 # --- output defaults ---
-utci_mesh     = None
-utci_values   = []
-sensor_points = []
-mean_utci     = 0.0
-max_utci      = 0.0
-min_utci      = 0.0
+utci_mesh          = None
+utci_values        = []
+sensor_points      = []
+mean_utci          = 0.0
+mean_utci_weighted = 0.0
+max_utci            = 0.0
+min_utci            = 0.0
 status        = "idle — set run=True to compute"
 
 # --- safe-read GH inputs (port names without any underscore prefix) ---
@@ -302,6 +367,16 @@ _db  = design_buildings  if "design_buildings"  in dir() else None   # noqa
 _tp  = tree_points       if "tree_points"       in dir() else None   # noqa
 _tr  = tree_radii        if "tree_radii"        in dir() else None   # noqa
 _th  = tree_heights      if "tree_heights"      in dir() else None   # noqa
+_month = month              if "month"              in dir() else None   # noqa
+_wspd  = wind_speed         if "wind_speed"         in dir() else None   # noqa
+_wdir  = wind_dir           if "wind_dir"           in dir() else None   # noqa
+_uzc   = usage_zone_curves  if "usage_zone_curves"  in dir() else None   # noqa
+_uzw   = usage_zone_weights if "usage_zone_weights" in dir() else None   # noqa
+_matz  = material_zones     if "material_zones"     in dir() else None   # noqa
+_pc    = path_curve         if "path_curve"         in dir() else None   # noqa
+_pcan  = path_canopy        if "path_canopy"        in dir() else False  # noqa
+_pcw   = path_canopy_width  if "path_canopy_width"  in dir() else 3.0    # noqa
+_ad    = arcade_depth       if "arcade_depth"       in dir() else 0.0    # noqa
 _url = server_url        if "server_url"        in dir() else None   # noqa
 _run = run               if "run"               in dir() else False  # noqa
 
@@ -329,7 +404,14 @@ else:
         r_list   = list(_tr) if _tr else []
         h_list   = list(_th) if _th else []
 
-        payload = geometry_to_json_payload(_sb, all_buildings, pts_list, r_list, h_list)
+        payload = geometry_to_json_payload(
+            _sb, all_buildings, pts_list, r_list, h_list,
+            month=_month, wind_speed=_wspd, wind_dir=_wdir,
+            usage_zone_curves=list(_uzc) if _uzc else [],
+            usage_zone_weights=list(_uzw) if _uzw else [],
+            material_zones_raw=_matz,
+            path_curve=_pc, path_canopy=_pcan, path_canopy_width=_pcw,
+            arcade_depth=_ad)
 
         if len(payload["site_boundary"]) < 3:
             status = "ERROR: site_boundary has too few points"
@@ -372,10 +454,15 @@ else:
                         mean_utci = sum(utci_values) / len(utci_values)
                         max_utci  = max(utci_values)
                         min_utci  = min(utci_values)
+                    # server already computes the usage-zone-weighted mean
+                    # (geometry_converter.compute_usage_weights) — reuse it
+                    # rather than re-deriving client-side.
+                    summary = data.get("summary", {})
+                    mean_utci_weighted = summary.get("mean_utci_weighted", mean_utci)
 
                     utci_mesh = create_colored_mesh(pts_2d, utci_values)
-                    status = ("OK | Mean: {:.1f}°C  Max: {:.1f}°C  "
-                              "Sensors: {}").format(mean_utci, max_utci, len(utci_values))
+                    status = ("OK | Mean: {:.1f}°C  (weighted: {:.1f}°C)  Max: {:.1f}°C  "
+                              "Sensors: {}").format(mean_utci, mean_utci_weighted, max_utci, len(utci_values))
 
                 elif resp.get("action") == "error":
                     status = "Server error: " + resp.get("message", "unknown")

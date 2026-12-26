@@ -3,6 +3,9 @@ from .climate import (
     EPWData,
     solar_position,
     solar_altitude_deg,
+    apply_wind_override,
+    WIND_SPEED_MIN,
+    WIND_SPEED_MAX,
 )
 
 __all__ = [
@@ -10,4 +13,7 @@ __all__ = [
     "EPWData",
     "solar_position",
     "solar_altitude_deg",
+    "apply_wind_override",
+    "WIND_SPEED_MIN",
+    "WIND_SPEED_MAX",
 ]

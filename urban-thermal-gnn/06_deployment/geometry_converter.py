@@ -44,8 +44,11 @@ sys.path.insert(0, str(_HERE.parent / "02_graph_construction"))
 sys.path.insert(0, str(_HERE.parent / "04_training"))
 
 try:
+    import shapely
     from shapely.geometry import Polygon, Point, MultiPolygon
     from shapely.ops import unary_union
+    from shapely.affinity import translate as _sh_translate
+    from shapely import STRtree
     _SHAPELY = True
 except ImportError:
     _SHAPELY = False
@@ -187,33 +190,37 @@ def compute_svf(sensor_pts: np.ndarray,
     if not buildings:
         return svf
 
-    angles = np.linspace(0, 2*np.pi, n_dirs, endpoint=False)
+    angles = np.linspace(0, 2*np.pi, n_dirs, endpoint=False)  # (n_dirs,)
+    pts = np.asarray(sensor_pts, dtype=np.float64)             # (N, 2)
 
+    # Vectorized over sensor_pts + angles (was a per-point, per-angle Python
+    # loop — O(N * n_dirs) Python-level ops per building; this is the same
+    # arithmetic done as O(1) numpy calls per building instead). Kept the
+    # per-building outer loop since building count is small and each
+    # building's contribution is independent (subtraction is order-free).
     for b in buildings:
         h  = float(b.get("height", 10.0))
         fp = np.array(b["footprint"], dtype=float)
-        cx, cy = fp.mean(axis=0)
-        # [REMOVED_ZH:2]「[REMOVED_ZH:2]」（[REMOVED_ZH:5]）
-        r_bldg = np.sqrt(((fp - fp.mean(axis=0))**2).sum(axis=1)).max() + 0.5
+        c  = fp.mean(axis=0)
+        r_bldg = np.sqrt(((fp - c)**2).sum(axis=1)).max() + 0.5
 
-        for i, pt in enumerate(sensor_pts):
-            dx, dy = cx - pt[0], cy - pt[1]
-            dist   = math.hypot(dx, dy)
-            if dist < 0.5:
-                svf[i] = 0.1
-                continue
+        dx = c[0] - pts[:, 0]
+        dy = c[1] - pts[:, 1]
+        dist = np.hypot(dx, dy)                                # (N,)
+        close = dist < 0.5
 
-            bldg_dir    = math.atan2(dy, dx)
-            half_angle  = math.atan2(r_bldg, dist)
-            max_el      = math.atan2(h, max(dist - r_bldg, 0.5))
+        bldg_dir   = np.arctan2(dy, dx)                         # (N,)
+        half_angle = np.arctan2(r_bldg, np.maximum(dist, 1e-9)) # (N,)
+        max_el     = np.arctan2(h, np.maximum(dist - r_bldg, 0.5))  # (N,)
 
-            blocked_frac = 0.0
-            for angle in angles:
-                diff = abs(((angle - bldg_dir + math.pi) % (2*math.pi)) - math.pi)
-                if diff < half_angle:
-                    blocked_frac += math.sin(max_el)
+        diff = np.abs(((angles[None, :] - bldg_dir[:, None] + np.pi)
+                        % (2*np.pi)) - np.pi)                    # (N, n_dirs)
+        blocked = diff < half_angle[:, None]                     # (N, n_dirs)
+        blocked_frac = (blocked * np.sin(max_el)[:, None]).sum(axis=1) / n_dirs  # (N,)
 
-            svf[i] -= blocked_frac / n_dirs
+        far = ~close
+        svf[far] -= blocked_frac[far].astype(np.float32)
+        svf[close] = 0.1
 
     return np.clip(svf, 0.05, 1.0).astype(np.float32)
 
@@ -242,32 +249,26 @@ def compute_in_shadow(sensor_pts: np.ndarray,
     shade_dx = -math.cos(sol_alt) * math.sin(sol_az)
     shade_dy = -math.cos(sol_alt) * math.cos(sol_az)
 
+    pts = np.asarray(sensor_pts, dtype=np.float64)  # (N, 2) — was a per-point
+    # Python loop; vectorized here the same way as compute_svf.
+
     for b in buildings:
         h  = float(b.get("height", 10.0))
         fp = np.array(b["footprint"], dtype=float)
-        cx, cy = fp.mean(axis=0)
-        r_bldg  = np.sqrt(((fp - fp.mean(axis=0))**2).sum(axis=1)).max()
+        c  = fp.mean(axis=0)
+        r_bldg = np.sqrt(((fp - c)**2).sum(axis=1)).max()
 
         # Shadow[REMOVED_ZH:2]
         shadow_len = h / math.tan(sol_alt)
 
-        # Shadow[REMOVED_ZH:2]
-        tip_x = cx + shade_dx * shadow_len
-        tip_y = cy + shade_dy * shadow_len
-
-        for i, pt in enumerate(sensor_pts):
-            # [REMOVED_ZH:2]：[REMOVED_ZH:4] → [REMOVED_ZH:3]
-            vx, vy = pt[0] - cx, pt[1] - cy
-            # [REMOVED_ZH:3]Shadow[REMOVED_ZH:2]
-            proj = vx * shade_dx + vy * shade_dy
-            if proj <= 0 or proj > shadow_len:
-                continue
-            # [REMOVED_ZH:4]
-            lat = math.hypot(vx - proj*shade_dx, vy - proj*shade_dy)
-            # Shadow[REMOVED_ZH:12]
-            width = r_bldg * (1.0 - proj / (shadow_len + 1e-6)) + 0.5
-            if lat < width:
-                in_shadow[i] = 1.0
+        vx = pts[:, 0] - c[0]
+        vy = pts[:, 1] - c[1]
+        proj = vx * shade_dx + vy * shade_dy               # (N,)
+        valid = (proj > 0) & (proj <= shadow_len)
+        lat = np.hypot(vx - proj*shade_dx, vy - proj*shade_dy)  # (N,)
+        width = r_bldg * (1.0 - proj / (shadow_len + 1e-6)) + 0.5
+        hit = valid & (lat < width)
+        in_shadow[hit] = 1.0
 
     return in_shadow
 
@@ -280,15 +281,17 @@ def compute_nearest_building_height(sensor_pts: np.ndarray,
     if not buildings:
         return bh
 
-    for i, pt in enumerate(sensor_pts):
-        min_d, nearest_h = np.inf, 0.0
-        for b in buildings:
-            fp = np.array(b["footprint"], dtype=float)
-            cx, cy = fp.mean(axis=0)
-            d = math.hypot(pt[0]-cx, pt[1]-cy)
-            if d < min_d:
-                min_d, nearest_h = d, float(b.get("height", 0))
-        bh[i] = nearest_h
+    pts = np.asarray(sensor_pts, dtype=np.float64)                       # (N, 2)
+    centers = np.array([np.array(b["footprint"], dtype=float).mean(axis=0)
+                         for b in buildings])                            # (M, 2)
+    heights = np.array([float(b.get("height", 0)) for b in buildings])   # (M,)
+
+    # (N, M) distance matrix -> nearest building per point. Was an O(N*M)
+    # Python double loop; fine to materialize the full matrix since M
+    # (building count) is small.
+    d = np.linalg.norm(pts[:, None, :] - centers[None, :, :], axis=2)
+    nearest = np.argmin(d, axis=1)
+    bh = heights[nearest].astype(np.float32)
 
     return bh
 
@@ -314,15 +317,16 @@ def compute_nearest_tree_height(sensor_pts:    np.ndarray,
             th = canopy_loader.sample_local_points(pts_list)
         return th
 
-    for i, pt in enumerate(sensor_pts):
-        min_d, nearest_h = np.inf, 0.0
-        for t in trees:
-            tx = t.get("x", t.get("pos", (0, 0))[0])
-            ty = t.get("y", t.get("pos", (0, 0))[1])
-            d  = math.hypot(pt[0] - tx, pt[1] - ty)
-            if d < min_d:
-                min_d, nearest_h = d, float(t.get("height", 0))
-        th[i] = nearest_h
+    pts = np.asarray(sensor_pts, dtype=np.float64)  # (N, 2)
+    tree_pos = np.array([
+        [t.get("x", t.get("pos", (0, 0))[0]), t.get("y", t.get("pos", (0, 0))[1])]
+        for t in trees
+    ], dtype=np.float64)                             # (M, 2)
+    tree_h = np.array([float(t.get("height", 0)) for t in trees])  # (M,)
+
+    d = np.linalg.norm(pts[:, None, :] - tree_pos[None, :, :], axis=2)  # (N, M)
+    nearest = np.argmin(d, axis=1)
+    th = tree_h[nearest].astype(np.float32)
 
     # v3: blend with canopy raster (take max — raster reveals broader canopy)
     if canopy_loader is not None and getattr(canopy_loader, "available", False):
@@ -347,6 +351,167 @@ def compute_street_canyon_factor(sensor_pts: np.ndarray,
     if _OSM_CANYON and roads:
         return compute_canyon_hw_ratios(sensor_pts, roads, buildings, radius)
     return np.zeros(len(sensor_pts), dtype=np.float32)
+
+
+# ════════════════════════════════════════════════════════════════
+# 2b. Dynamic-edge sources (shadow / veg_et / convective) — live port of
+#     01_data_generation/scripts/16_build_dynamic_edge_cache_v5.py so the
+#     deployed model gets the same relation types it was trained with,
+#     computed on-the-fly from whatever geometry the user is editing
+#     (training used a precomputed per-scenario cache; there is no cache
+#     for a live-edited scene, so this reproduces the same geometry test).
+# ════════════════════════════════════════════════════════════════
+
+def shadow_src_for_hour(sensor_pts: np.ndarray, buildings: list,
+                         sol_alt: float, sol_az: float) -> np.ndarray:
+    """(N,) int64 building-local index (0..n_bldg-1) shadowing each sensor
+    point at this hour, or -1. Ported from shadow_src_for_hour() in
+    16_build_dynamic_edge_cache_v5.py, adapted to dict-footprint buildings."""
+    n = len(sensor_pts)
+    out = np.full(n, -1, dtype=np.int64)
+    if not _SHAPELY or sol_alt <= 2.0 or not buildings:
+        return out
+    alt_r = math.radians(sol_alt)
+    az_r  = math.radians(sol_az)
+    polys, idxs = [], []
+    for i, b in enumerate(buildings):
+        h = float(b.get("height", 10.0))
+        try:
+            fp_poly = Polygon(b["footprint"])
+            if not fp_poly.is_valid or fp_poly.area <= 0:
+                continue
+        except Exception:
+            continue
+        sl  = h / max(math.tan(alt_r), 1e-6)
+        sdx = -math.sin(az_r) * sl
+        sdy = -math.cos(az_r) * sl
+        shadow = fp_poly.union(_sh_translate(fp_poly, sdx, sdy)).convex_hull
+        if shadow.is_empty:
+            continue
+        polys.append(shadow)
+        idxs.append(i)
+    if not polys:
+        return out
+    idxs   = np.array(idxs)
+    tree   = STRtree(polys)
+    points = shapely.points(sensor_pts[:, 0], sensor_pts[:, 1])
+    pt_idx, poly_idx = tree.query(points, predicate="within")
+    if len(pt_idx) == 0:
+        return out
+    # a point may fall in multiple shadows; keep the lowest building index
+    order = np.lexsort((idxs[poly_idx], pt_idx))
+    pt_idx_sorted, poly_idx_sorted = pt_idx[order], poly_idx[order]
+    _, first_pos = np.unique(pt_idx_sorted, return_index=True)
+    out[pt_idx_sorted[first_pos]] = idxs[poly_idx_sorted[first_pos]]
+    return out
+
+
+def compute_covered_mask(sensor_pts: np.ndarray, buildings: list,
+                          path: list | None, path_canopy: bool,
+                          path_canopy_width: float) -> np.ndarray:
+    """
+    (N,) bool — sensor points under a permanent architectural cover: a
+    ground-floor arcade/colonnade (building["arcade_depth"] > 0, a ring just
+    outside the footprint) and/or a covered pedestrian canopy along `path`
+    (path_canopy=True, a buffered strip of width path_canopy_width).
+
+    This is a deliberate approximation, not a re-simulation: the model has
+    no "roofed pedestrian zone" input, so we reuse the existing, already-
+    trained in_shadow/SVF feature slots — a permanent roof is physically a
+    permanent shadow + near-zero sky view, which is exactly what those
+    features already encode for the sun-cast-shadow case. See _build_air_feat.
+    """
+    n = len(sensor_pts)
+    out = np.zeros(n, dtype=bool)
+    if not _SHAPELY:
+        return out
+
+    zones = []
+    for b in buildings:
+        depth = float(b.get("arcade_depth", 0.0))
+        if depth <= 0:
+            continue
+        try:
+            fp_poly = Polygon(b["footprint"])
+            if not fp_poly.is_valid or fp_poly.area <= 0:
+                continue
+        except Exception:
+            continue
+        ring = fp_poly.buffer(depth).difference(fp_poly)
+        if not ring.is_empty:
+            zones.append(ring)
+
+    if path_canopy and path and len(path) >= 2:
+        try:
+            from shapely.geometry import LineString
+            strip = LineString(path).buffer(max(path_canopy_width, 0.1) / 2.0)
+            if not strip.is_empty:
+                zones.append(strip)
+        except Exception:
+            pass
+
+    if not zones:
+        return out
+
+    covered = unary_union(zones)
+    points = shapely.points(sensor_pts[:, 0], sensor_pts[:, 1])
+    return shapely.contains(covered, points)
+
+
+def compute_usage_weights(sensor_pts: np.ndarray, usage_zones: list) -> np.ndarray:
+    """
+    (N,) float32 — per-sensor pedestrian-usage-intensity weight, user-drawn
+    zones (e.g. plaza/entrance vs. leftover open space). Default 1.0
+    (neutral) outside every zone, so a scene with no zones drawn reduces to
+    the plain uniform mean — this is a strict generalisation of mean_utci,
+    not a separate code path. Weight can be >1 (busier than average) or <1
+    (quieter, e.g. unused lawn); overlapping zones: last one in the list
+    wins for a given point.
+    """
+    n = len(sensor_pts)
+    out = np.ones(n, dtype=np.float32)
+    if not usage_zones or not _SHAPELY:
+        return out
+
+    polys = []
+    for z in usage_zones:
+        try:
+            w = float(z.get("weight", 1.0))
+            poly = Polygon(z["polygon"])
+            if poly.is_valid and poly.area > 0:
+                polys.append((poly, w))
+        except Exception:
+            continue
+    if not polys:
+        return out
+
+    points = shapely.points(sensor_pts[:, 0], sensor_pts[:, 1])
+    for poly, w in polys:
+        inside = shapely.contains(poly, points)
+        out[inside] = w   # last zone in the list wins for overlaps (plain
+                          # overwrite, not max — a <1 zone must be able to
+                          # override the >=1 default)
+    return out
+
+
+def veg_src_static(sensor_pts: np.ndarray, trees: list) -> np.ndarray:
+    """(N,) int64 tree-local index (0..n_tree-1) of the nearest enclosing
+    canopy covering each sensor point, or -1. Time-invariant (canopy
+    position doesn't move). Ported from veg_src_static() in
+    16_build_dynamic_edge_cache_v5.py."""
+    n = len(sensor_pts)
+    out = np.full(n, -1, dtype=np.int64)
+    if not trees:
+        return out
+    tpos = np.array([[float(t.get("x", 0.0)), float(t.get("y", 0.0))] for t in trees])
+    trad = np.array([float(t.get("radius", t.get("height", 5.0) * 0.4)) for t in trees])
+    d = np.linalg.norm(sensor_pts[:, None, :] - tpos[None, :, :], axis=2)  # (N, M)
+    within = d <= trad[None, :]
+    d_masked = np.where(within, d, np.inf)
+    best = np.argmin(d_masked, axis=1)
+    has_any = within.any(axis=1)
+    out[has_any] = best[has_any]
+    return out
 
 
 def estimate_mrt(ta_vals: np.ndarray,
@@ -407,11 +572,12 @@ class GNNInputBuilder:
             except Exception:
                 pass
 
-        # [REMOVED_ZH:9]（[REMOVED_ZH:5]）
-        self._clim_map = self._build_clim_map()
-
-    def _build_clim_map(self) -> dict:
-        typical = self.epw_data.get_typical_day(month=7, stat="hottest")
+    def _build_clim_map(self, month: int,
+                         wind_speed_override: float | None = None,
+                         wind_dir_override: float | None = None) -> dict:
+        from shared import apply_wind_override
+        typical = self.epw_data.get_typical_day(month=month, stat="hottest")
+        typical = apply_wind_override(typical, wind_speed_override, wind_dir_override)
         return {h.hour: h for h in typical}
 
     def build(self, payload: dict) -> dict | None:
@@ -419,6 +585,17 @@ class GNNInputBuilder:
         buildings      = payload.get("buildings", [])
         trees          = payload.get("trees", [])
         resolution     = float(payload.get("sensor_resolution", 2.0))
+        month          = int(payload.get("month", 7))
+        # "what-if" wind exploration knob — see shared.apply_wind_override;
+        # None (default) keeps the real EPW/CWB typical-day wind.
+        wind_speed_override = payload.get("wind_speed_override")
+        wind_dir_override    = payload.get("wind_dir_override")
+        # Local var, NOT instance state (self._clim_map used to be mutated
+        # here) — build() must be safe to call concurrently from multiple
+        # threads on one shared GNNInputBuilder (see FitnessEvaluator's
+        # thread-pool-parallel population evaluation), and mutating self
+        # here would race across threads.
+        clim_map = self._build_clim_map(month, wind_speed_override, wind_dir_override)
         # v3: prefer OSM-derived material zones; fall back to payload zones
         material_zones = payload.get("material_zones", None)
         if material_zones is None and self.osm_loader is not None:
@@ -435,31 +612,65 @@ class GNNInputBuilder:
         if N_air < 3:
             return None
 
-        # 2. [REMOVED_ZH:6] (N_obj, 7)
-        obj_feat = self._build_obj_feat(buildings, site_pts)
-        N_obj    = obj_feat.shape[0]
+        # 2. [REMOVED_ZH:6] (N_obj, 7) — buildings THEN trees, matching the
+        #    training object-node ordering (02_graph_construction/dataset.py
+        #    _extract_object_features). Trees were previously missing here
+        #    entirely, which made the "veg_et" relation structurally
+        #    impossible to wire (no tree object node to be its edge source).
+        obj_feat_bldg = self._build_obj_feat(buildings)
+        n_bldg_rows   = obj_feat_bldg.shape[0] if buildings else 0
+        tree_rows     = _tree_obj_rows(trees)
+        obj_feat      = (np.concatenate([obj_feat_bldg, tree_rows], axis=0)
+                          if tree_rows.shape[0] else obj_feat_bldg)
+        N_obj         = obj_feat.shape[0]
 
-        # 3. [REMOVED_ZH:6] (N_air, T, dim_air)
+        # 3. [REMOVED_ZH:6] (N_air, T, dim_air) — incl. arcade / path-canopy
+        #    forced cover (see compute_covered_mask)
+        covered_mask = compute_covered_mask(
+            sensor_pts, buildings,
+            payload.get("path"), bool(payload.get("path_canopy", False)),
+            float(payload.get("path_canopy_width", 3.0)))
         air_feat = self._build_air_feat(sensor_pts, buildings, trees, T,
-                                         material_zones=material_zones)
+                                         material_zones=material_zones,
+                                         covered_mask=covered_mask,
+                                         clim_map=clim_map)
 
         # 4. Static Edges
         static_edges = self._build_static_edges(sensor_pts, N_obj, N_air, N_obj)
 
+        # 5. Dynamic Edges (shadow / veg_et / convective, per hour) — see
+        #    module docstring 2b. Previously stubbed to [{}]*T by callers
+        #    (app.py, fitness.py), which silently dropped all three RGCN
+        #    relation types every timestep (03_model/layers/rgcn_block.py
+        #    skips any relation missing from the dict). Built live here so
+        #    time-of-day shading/wind actually reaches the model.
+        dynamic_edges = self._build_dynamic_edges(
+            sensor_pts, buildings, trees, n_bldg_rows, N_obj, T, clim_map)
+
+        # 6. Usage-intensity weights (user-drawn zones) — see
+        #    compute_usage_weights; defaults to all-1.0 (uniform mean) when
+        #    no zones are drawn, so this is a strict generalisation of the
+        #    plain mean_utci, not a separate code path.
+        usage_weights = compute_usage_weights(sensor_pts, payload.get("usage_zones", []))
+
         return {
-            "sensor_pts":   sensor_pts,
-            "obj_feat":     obj_feat,
-            "air_feat":     air_feat,
-            "static_edges": static_edges,
+            "sensor_pts":    sensor_pts,
+            "obj_feat":      obj_feat,
+            "air_feat":      air_feat,
+            "static_edges":  static_edges,
+            "dynamic_edges": dynamic_edges,
+            "usage_weights": usage_weights,
         }
 
     # ── [REMOVED_ZH:4] ──────────────────────────────────────────────
 
-    def _build_obj_feat(self, buildings: list, site_pts: list) -> np.ndarray:
-        site_arr = np.array(site_pts)
-        site_cx  = site_arr[:, 0].mean()
-        site_cy  = site_arr[:, 1].mean()
-
+    def _build_obj_feat(self, buildings: list) -> np.ndarray:
+        """
+        (N_bldg, 7). Centroid (cols 3-4) is raw cx/80, cy/80 — matches
+        02_graph_construction/dataset.py _extract_object_features exactly
+        (was previously site-relative here, a normalization mismatch vs.
+        what the model was trained on).
+        """
         if not buildings:
             return np.zeros((1, 7), dtype=np.float32)
 
@@ -478,8 +689,8 @@ class GNNInputBuilder:
                 h        / 50.0,    # 0: height
                 fl       / 12.0,    # 1: floors
                 area     / 2000.0,  # 2: footprint area
-                (cx - site_cx) / 80.0,  # 3: centroid_x (site-relative)
-                (cy - site_cy) / 80.0,  # 4: centroid_y
+                cx       / 80.0,    # 3: centroid_x
+                cy       / 80.0,    # 4: centroid_y
                 gfa      / 20000.0, # 5: GFA
                 is_L,               # 6: is_L_shape
             ])
@@ -489,13 +700,18 @@ class GNNInputBuilder:
     # ── [REMOVED_ZH:6] ─────────────────────────────────────────
 
     def _build_air_feat(self, sensor_pts, buildings, trees, T,
-                         material_zones=None) -> np.ndarray:
+                         material_zones=None, covered_mask=None, clim_map=None) -> np.ndarray:
         N  = len(sensor_pts)
         ns = self.norm_stats
         dim = self.dim_air
+        if covered_mask is None:
+            covered_mask = np.zeros(N, dtype=bool)
 
         # static[REMOVED_ZH:4]（[REMOVED_ZH:6]）
         svf = compute_svf(sensor_pts, buildings)
+        # arcade / path-canopy: permanent roof ~ near-zero sky view, same as
+        # a fully enclosed space (see compute_covered_mask)
+        svf = np.where(covered_mask, np.minimum(svf, 0.15), svf).astype(np.float32)
         bh  = compute_nearest_building_height(sensor_pts, buildings)
         # v3: use canopy raster for tree heights when available
         th  = compute_nearest_tree_height(sensor_pts, trees,
@@ -527,7 +743,7 @@ class GNNInputBuilder:
         feat = np.zeros((N, T, dim), dtype=np.float32)
 
         for t_idx, hr in enumerate(self.SIM_HOURS):
-            clim = self._clim_map.get(hr)
+            clim = clim_map.get(hr)
             if clim is None:
                 continue
 
@@ -538,14 +754,15 @@ class GNNInputBuilder:
                     self.epw_data.latitude,
                     self.epw_data.longitude,
                     self.epw_data.timezone,
-                    7, 15, hr)
+                    clim.month, clim.day if clim.day else 15, hr)
             except Exception:
                 sol_alt = max(0.0, 90.0 - abs(hr - 12) * 15)
                 sol_az  = 180.0
 
-            # Shadow（[REMOVED_ZH:2]）
+            # Shadow（[REMOVED_ZH:2]） + permanent arcade/canopy cover (forced)
             in_shadow = compute_in_shadow(sensor_pts, buildings,
                                           sol_alt, sol_az)
+            in_shadow = np.maximum(in_shadow, covered_mask.astype(np.float32))
 
             # [REMOVED_ZH:3]
             ta  = np.full(N, clim.ta,         dtype=np.float32)
@@ -639,6 +856,119 @@ class GNNInputBuilder:
             edges["semantic"] = np.array([src, dst], dtype=np.int64)
 
         return edges
+
+    # ── Dynamic Edges (shadow / veg_et / convective) ─────────────────
+
+    def _build_dynamic_edges(self, sensor_pts: np.ndarray,
+                              buildings: list, trees: list,
+                              n_bldg_rows: int, N_obj: int, T: int,
+                              clim_map: dict) -> list:
+        """
+        list[T] of {rel: (src, dst, None)} int64 numpy arrays, matching the
+        format UrbanGraph._merge_edges (03_model/urbangraph.py) expects.
+
+        Object-node index space is [0, N_obj): buildings occupy
+        [0, n_bldg_rows), trees occupy [n_bldg_rows, N_obj) — see
+        _tree_obj_rows/build(). Air-node index space is [N_obj, N_obj+N_air),
+        so every air-side endpoint is offset by +N_obj.
+        """
+        if not _SHAPELY:
+            return [{}] * T
+
+        knn_raw = _knn_edges(sensor_pts, k=8)          # (2, E) local air idx, no offset
+        veg_src = veg_src_static(sensor_pts, trees)     # (N,) time-invariant
+
+        out = []
+        for hr in self.SIM_HOURS[:T]:
+            edges_t: dict = {}
+            clim = clim_map.get(hr)
+            if clim is None:
+                out.append(edges_t)
+                continue
+
+            try:
+                from shared import solar_position
+                sol_alt, sol_az = solar_position(
+                    self.epw_data.latitude, self.epw_data.longitude,
+                    self.epw_data.timezone,
+                    clim.month, clim.day if clim.day else 15, hr)
+            except Exception:
+                sol_alt = max(0.0, 90.0 - abs(hr - 12) * 15)
+                sol_az  = 180.0
+
+            # shadow: building object -> shadowed air node
+            shadow_src = shadow_src_for_hour(sensor_pts, buildings, sol_alt, sol_az)
+            mask = shadow_src >= 0
+            if mask.any():
+                air_idx  = np.where(mask)[0]
+                bldg_idx = shadow_src[mask]
+                edges_t["shadow"] = (bldg_idx, air_idx + N_obj, None)
+
+            # veg_et: tree object -> air node within canopy radius
+            mask = veg_src >= 0
+            if mask.any():
+                air_idx  = np.where(mask)[0]
+                tree_idx = veg_src[mask] + n_bldg_rows
+                edges_t["veg_et"] = (tree_idx, air_idx + N_obj, None)
+
+            # convective: KNN air-air neighbours filtered by wind direction
+            # (dst is downwind of src), same test as dataset.py training path
+            if knn_raw.shape[1] > 0:
+                wd = math.radians(float(clim.wind_dir))
+                downwind = np.array([math.sin(wd), math.cos(wd)])
+                src_local, dst_local = knn_raw[0], knn_raw[1]
+                vec  = sensor_pts[dst_local] - sensor_pts[src_local]
+                keep = (vec @ downwind) > 0
+                if keep.any():
+                    edges_t["convective"] = (
+                        src_local[keep].astype(np.int64) + N_obj,
+                        dst_local[keep].astype(np.int64) + N_obj,
+                        None,
+                    )
+
+            out.append(edges_t)
+
+        return out
+
+
+def dynamic_edges_to_torch(dynamic_edges_raw: list, device) -> list:
+    """Convert GNNInputBuilder.build()'s ``dynamic_edges`` (list[T] of
+    {rel: (src_np, dst_np, None)}) to the torch-tensor form UrbanGraph.forward
+    expects. Shared by app.py's predict path and fitness.py's GA evaluator so
+    both attach the same shadow/veg_et/convective relations at inference."""
+    import torch
+    return [
+        {rel: (torch.from_numpy(src).to(device), torch.from_numpy(dst).to(device), None)
+         for rel, (src, dst, _attr) in edges_t.items()}
+        for edges_t in dynamic_edges_raw
+    ]
+
+
+def _tree_obj_rows(trees: list) -> np.ndarray:
+    """
+    Tree rows for the shared (N_obj, 7) object-feature schema, matching
+    02_graph_construction/dataset.py _extract_object_features's tree
+    encoding exactly (raw cx/80, cy/80 — NOT site-relative; floors/gfa/
+    is_L are the building-only "not applicable" 0 fields for trees).
+    """
+    if not trees:
+        return np.zeros((0, 7), dtype=np.float32)
+    rows = []
+    for t in trees:
+        h  = float(t.get("height", 5.0))
+        r  = float(t.get("radius", h * 0.4))
+        cx = float(t.get("x", 0.0))
+        cy = float(t.get("y", 0.0))
+        rows.append([
+            h / 50.0,                    # 0: height (tree height)
+            0.0,                         # 1: floors (n/a)
+            (math.pi * r * r) / 2000.0,  # 2: footprint area (canopy)
+            cx / 80.0,                   # 3: centroid_x
+            cy / 80.0,                   # 4: centroid_y
+            0.0,                         # 5: GFA (n/a)
+            0.0,                         # 6: is_L_shape (n/a)
+        ])
+    return np.array(rows, dtype=np.float32)
 
 
 # ════════════════════════════════════════════════════════════════

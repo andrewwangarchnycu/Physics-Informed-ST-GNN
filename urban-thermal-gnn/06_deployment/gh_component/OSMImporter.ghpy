@@ -1,0 +1,171 @@
+#! python3
+"""
+OSMImporter.ghpy
+Rhino 8 Grasshopper Script Component — real OSM building/landuse/road import
+Python 3 (CPython) via Rhino 8 Script component.
+
+Same backend capability as the web app's Sidebar OSM import (see
+06_deployment/app.py's /api/osm_import, sensing_integration/osm_loader.py) —
+plain HTTP REST, not the predict/optimize WebSocket protocol, and uses only
+the Python standard library (urllib) so no extra pip install is needed
+beyond what UTCIPredictor/UTCIOptimizer already require.
+
+Input Ports  (exact names must match GH component input ports):
+  lat        : float — site latitude (WGS84)
+  lon        : float — site longitude (WGS84)
+  radius_m   : float — fetch radius (m), default 100
+  server_url : str   — REST base address, default "http://localhost:8000"
+                        (note: no ws:// — this is a plain HTTP POST, unlike
+                        UTCIPredictor/UTCIOptimizer's WebSocket connection)
+  run        : bool  — trigger fetch
+
+Output Ports (exact names must match GH component output ports):
+  buildings      : List<Brep>  — real building footprints, extruded to their
+                                 OSM height/floor-count tag (or a 3-floor
+                                 default when the tag is missing)
+  material_zones : str         — JSON string, ALREADY in the {material:
+                                 [[[x,y],...],...]} shape UTCIPredictor's own
+                                 material_zones input expects directly — wire
+                                 straight from here to there, no MaterialZone-
+                                 Editor step needed for OSM-sourced zones
+  road_curves    : List<Curve> — road centrelines
+  road_widths    : List<float> — width per road (m), OSM tag or a
+                                 highway-type lookup default
+  n_buildings, n_material_zones, n_roads : int — counts, for a quick sanity
+                                 check before wiring the outputs further
+  status         : str         — status / error message
+
+Honest limits (same ones documented in sensing_integration/osm_loader.py
+and this session's OSM-import feasibility note — not GH-specific):
+  - Needs a live Overpass API connection; some networks reject the default
+    mirror with HTTP 406 — the backend already retries a couple of public
+    mirrors (see osm_loader.py OSMLoader.fetch), so this component doesn't
+    duplicate that fallback logic.
+  - OSM way winding is whatever the original mapper drew — the backend
+    already normalises every returned footprint/zone to CCW (_ensure_ccw),
+    matching this app's convention, so no extra fix is needed here either.
+"""
+
+import json
+import uuid
+import urllib.request
+import urllib.error
+
+try:
+    import Rhino.Geometry as rg
+    _RHINO = True
+except ImportError:
+    _RHINO = False
+
+_DEFAULT_SERVER = "http://localhost:8000"
+_DEFAULT_RADIUS = 100.0
+
+
+# ────────────────────────────────────────────────────────────────
+# REST call — plain stdlib urllib, no extra dependency
+# ────────────────────────────────────────────────────────────────
+
+def fetch_osm(server_url: str, lat: float, lon: float, radius_m: float) -> tuple:
+    """POST /api/osm_import. Returns (response_dict, error_str)."""
+    url = server_url.rstrip("/") + "/api/osm_import"
+    body = json.dumps({"lat": float(lat), "lon": float(lon), "radius_m": float(radius_m)}).encode("utf-8")
+    req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=40.0) as resp:
+            return json.loads(resp.read().decode("utf-8")), None
+    except urllib.error.HTTPError as e:
+        try:
+            detail = json.loads(e.read().decode("utf-8")).get("detail", str(e))
+        except Exception:
+            detail = str(e)
+        return None, f"HTTP {e.code}: {detail}"
+    except Exception as e:
+        return None, str(e)
+
+
+# ────────────────────────────────────────────────────────────────
+# Geometry helpers
+# ────────────────────────────────────────────────────────────────
+
+def building_to_brep(b: dict):
+    """{"footprint":[[x,y],...], "height":float} -> extruded Brep. Works
+    for any simple polygon (not just rectangles) — real OSM footprints are
+    frequently non-rectangular, unlike the GA's parametric rect/star
+    genomes."""
+    if not _RHINO:
+        return None
+    fp = b.get("footprint", [])
+    if len(fp) < 3:
+        return None
+    try:
+        pts3d = [rg.Point3d(float(p[0]), float(p[1]), 0.0) for p in fp]
+        poly = rg.PolylineCurve(pts3d + [pts3d[0]])
+        h = float(b.get("height", 10.0))
+        srf = rg.Surface.CreateExtrusion(poly, rg.Vector3d(0, 0, h))
+        if not srf:
+            return None
+        bp = rg.Brep.CreateFromSurface(srf)
+        if bp:
+            bp.Faces.SplitKinkyFaces(0.001, True)
+        return bp
+    except Exception:
+        return None
+
+
+def road_to_curve(road: dict):
+    if not _RHINO:
+        return None
+    coords = road.get("coords", [])
+    if len(coords) < 2:
+        return None
+    try:
+        pts3d = [rg.Point3d(float(p[0]), float(p[1]), 0.0) for p in coords]
+        return rg.PolylineCurve(pts3d)
+    except Exception:
+        return None
+
+
+# ────────────────────────────────────────────────────────────────
+# Main — GH Python Script component entry point
+# ────────────────────────────────────────────────────────────────
+
+# --- output defaults ---
+buildings          = []
+material_zones     = json.dumps({})
+road_curves        = []
+road_widths        = []
+n_buildings        = 0
+n_material_zones   = 0
+n_roads            = 0
+status             = "idle — set run=True to fetch"
+
+# --- safe-read GH inputs (port names without any underscore prefix) ---
+_lat    = lat        if "lat"        in dir() else None   # noqa
+_lon    = lon        if "lon"        in dir() else None   # noqa
+_radius = radius_m   if "radius_m"   in dir() else None   # noqa
+_url    = server_url if "server_url" in dir() else None   # noqa
+_run    = run        if "run"        in dir() else False  # noqa
+
+_url = (_url or _DEFAULT_SERVER)
+_radius = _radius or _DEFAULT_RADIUS
+
+if not _run:
+    status = "idle — set run=True to fetch"
+elif _lat is None or _lon is None:
+    status = "ERROR: lat/lon input missing"
+else:
+    data, err = fetch_osm(_url, _lat, _lon, _radius)
+    if err:
+        status = "ERROR: " + err
+    else:
+        buildings = [bp for bp in (building_to_brep(b) for b in data.get("buildings", [])) if bp]
+        material_zones = json.dumps(data.get("material_zones", {}))
+        roads = data.get("roads", [])
+        road_curves = [c for c in (road_to_curve(r) for r in roads) if c]
+        road_widths = [float(r.get("width_m", 6.0)) for r in roads]
+
+        n_buildings      = data.get("n_buildings", len(buildings))
+        n_material_zones = data.get("n_material_zones", 0)
+        n_roads          = data.get("n_roads", len(road_curves))
+        status = (f"OK | {n_buildings} buildings, {n_material_zones} material zones, "
+                  f"{n_roads} roads")

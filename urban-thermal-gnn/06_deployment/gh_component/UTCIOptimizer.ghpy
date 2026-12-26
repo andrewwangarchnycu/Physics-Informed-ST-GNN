@@ -15,6 +15,31 @@ Input Ports:
   n_trees           : int        — number of trees to optimise
   pop_size          : int        — GA population size (default 40)
   n_gen             : int        — GA generations (default 50)
+  freeform          : bool       — star-polygon buildings instead of rect(w,d,rot)
+  n_shape_verts     : int        — free-form only: radii sampled per building (default 8)
+  shape_r_min/max   : float      — free-form only: radius range (m), default 3-15
+  tower_enabled     : bool       — podium+tower massing (力體造型), no retrain needed —
+                                   see 07_optimization/chromosome.py BuildingGene.tower_*
+  tower_scale_min/max        : float — tower footprint scale vs podium, default 0.35-0.7
+  tower_extra_floor_min/max  : int   — tower floors above podium, default 2-10
+  walkway_curve     : Curve      — pedestrian route to optimise thermal comfort along
+                                   (also used as path_freeform's fixed anchor endpoints)
+  path_objectives   : List<str>  — subset of phi_penalty|peak_utci|mean_utci_path|
+                                   exceedance_ratio, each an independent Pareto
+                                   objective (requires walkway_curve)
+  path_canopy       : bool       — force full shade under walkway_curve
+  path_canopy_width : float      — canopy width (m), default 3.0
+  path_freeform     : bool       — evolve the route's bend between walkway_curve's
+                                   endpoints (which stay fixed pass-through anchors)
+  n_path_verts      : int        — path_freeform only: control points per segment
+  path_offset_min/max        : float — path_freeform only: perpendicular bend range (m)
+  path_avoid_buildings       : bool  — path_freeform only: building-collision constraint (C7)
+  wind_speed        : float      — m/s what-if override applied to every evaluated design
+  wind_dir          : float      — degrees what-if override (compass bearing)
+  usage_zone_curves  : List<Curve> — usage-intensity zones reweighting the mean_utci objective
+  usage_zone_weights : List<float> — weight per zone (>1 busier, <1 quieter)
+  arcade_depth      : float      — ground-floor eave/arcade depth (m), applied uniformly
+                                   to every optimised building; 0 = off
   server_url        : str        — WebSocket address
                                    default "ws://localhost:8000/ws"
   run               : bool       — start optimisation
@@ -22,12 +47,17 @@ Input Ports:
 
 Output Ports:
   pareto_designs    : list        — Pareto-optimal solution dicts
-  pareto_geometries : list        — Brep geometry per Pareto solution
+  pareto_geometries : list        — Brep geometry per Pareto solution (buildings + trees;
+                                    podium+tower massing yields 2 Breps per building slot)
+  pareto_paths      : list        — Curve per Pareto solution (only when path_freeform
+                                    evolved a route; empty list entries otherwise)
   best_utci_design  : List<Brep>  — design with lowest mean UTCI
   best_green_design : List<Brep>  — design with highest green ratio
   progress_text     : str         — real-time GA progress
   convergence_data  : list        — [(gen, best_utci, best_green), ...]
-  status            : str         — current status
+  status            : str         — current status (includes a corrective hint,
+                                    not just "failed", when 0 Pareto designs are found —
+                                    see zero_feasible_hint())
 
 Note: GA runs in a background thread.  Add a GH Timer (1 s interval) to
       re-trigger this component and poll for updates.
@@ -106,23 +136,44 @@ class OptimizationProgress:
 # ────────────────────────────────────────────────────────────────
 
 def _curve_to_pts(crv) -> list:
+    """Pre-existing bug fix: Curve.DivideByCount returns curve *parameters*
+    (t-values), not Point3d — the old code here read .X/.Y straight off
+    them, which crashes (AttributeError) the moment a curve isn't already
+    a polyline with >=3 vertices (e.g. a straight 2-point walkway Line).
+    UTCIPredictor.ghpy's own copy of this helper already called PointAt(t)
+    correctly; this brings the other copies in line with it."""
     if crv is None:
         return []
     ok, pl = crv.TryGetPolyline()
     if ok and pl and pl.Count >= 3:
         return [[round(float(pl[i].X), 3), round(float(pl[i].Y), 3)]
                 for i in range(pl.Count)]
-    pts = crv.DivideByCount(40, True)
-    return [[round(float(p.X), 3), round(float(p.Y), 3)]
-            for p in pts] if pts else []
+    params = crv.DivideByCount(40, True)
+    if not params:
+        return []
+    return [[round(float(crv.PointAt(t).X), 3), round(float(crv.PointAt(t).Y), 3)]
+            for t in params]
 
 
 def build_ga_config(site_crv, cons, n_bldg: int, n_tree: int,
-                    pop: int, gen: int) -> tuple:
+                    pop: int, gen: int, opts=None) -> tuple:
     """
     Build GA configuration payload.
+
+    opts (all optional, mirrors the web app's GAPanel config — see
+    07_optimization/chromosome.py ChromosomeConfig and app.py
+    _handle_optimize for the exact fields this maps to):
+      freeform, n_shape_verts, shape_r_range
+      tower_enabled, tower_scale_range, tower_extra_floor_range
+      walkway_route, path_objectives, path_canopy, path_canopy_width
+      path_freeform, n_path_verts, path_offset_range, path_avoid_buildings
+      wind_speed_override, wind_dir_override
+      usage_zones
+      arcade_depth
+
     Returns (payload_dict, site_pts) or (None, []) on error.
     """
+    opts = opts or {}
     site_pts = _curve_to_pts(site_crv)
     if len(site_pts) < 3:
         return None, site_pts
@@ -140,60 +191,122 @@ def build_ga_config(site_crv, cons, n_bldg: int, n_tree: int,
     setback  = float(cons.get("setback",  3.0))
     floor_h  = float(cons.get("floor_height", 3.6))
     fl_range = list(cons.get("floor_range", [3, 12]))
+    arcade_depth = float(opts.get("arcade_depth", 0.0) or 0.0)
+
+    chromosome_config = {
+        "site_bbox":    [x0, y0, x1, y1],
+        "n_buildings":  int(n_bldg),
+        "n_trees":      int(n_tree),
+        "floor_range":  fl_range,
+        "bldg_w_range": [8.0, min(30.0, (x1 - x0) * 0.5)],
+        "bldg_d_range": [8.0, min(30.0, (y1 - y0) * 0.5)],
+        "tree_r_range": [1.5, 5.0],
+        "tree_h_range": [3.0, 10.0],
+        "floor_height": floor_h,
+        "arcade_depth": arcade_depth,
+    }
+    if opts.get("freeform"):
+        chromosome_config["freeform"] = True
+        chromosome_config["n_shape_verts"] = int(opts.get("n_shape_verts", 8))
+        chromosome_config["shape_r_range"] = list(opts.get("shape_r_range", [3.0, 15.0]))
+    if opts.get("tower_enabled"):
+        chromosome_config["tower_enabled"] = True
+        chromosome_config["tower_scale_range"] = list(opts.get("tower_scale_range", [0.35, 0.7]))
+        chromosome_config["tower_extra_floor_range"] = list(opts.get("tower_extra_floor_range", [2, 10]))
+
+    walkway_route = opts.get("walkway_route")
+    path_freeform = bool(opts.get("path_freeform")) and walkway_route and len(walkway_route) >= 2
+    if path_freeform:
+        chromosome_config["path_freeform"] = True
+        chromosome_config["path_anchors"] = walkway_route
+        chromosome_config["n_path_verts"] = int(opts.get("n_path_verts", 3))
+        chromosome_config["path_offset_range"] = list(opts.get("path_offset_range", [-8.0, 8.0]))
+        chromosome_config["path_avoid_buildings"] = bool(opts.get("path_avoid_buildings"))
 
     job_id = str(uuid.uuid4())[:8]
-    payload = {
-        "action": "optimize",
-        "id":     job_id,
-        "data": {
-            "site_boundary": site_pts,
-            "setback":       setback,
-            "far_max":       far_max,
-            "bcr_max":       bcr_max,
-            "pop_size":      int(pop),
-            "n_gen":         int(gen),
-            "floor_height":  floor_h,
-            "chromosome_config": {
-                "site_bbox":    [x0, y0, x1, y1],
-                "n_buildings":  int(n_bldg),
-                "n_trees":      int(n_tree),
-                "floor_range":  fl_range,
-                "bldg_w_range": [8.0, min(30.0, (x1 - x0) * 0.5)],
-                "bldg_d_range": [8.0, min(30.0, (y1 - y0) * 0.5)],
-                "tree_r_range": [1.5, 5.0],
-                "tree_h_range": [3.0, 10.0],
-                "floor_height": floor_h,
-            },
-        },
+    data = {
+        "site_boundary": site_pts,
+        "setback":       setback,
+        "far_max":       far_max,
+        "bcr_max":       bcr_max,
+        "pop_size":      int(pop),
+        "n_gen":         int(gen),
+        "floor_height":  floor_h,
+        "arcade_depth":  arcade_depth,
+        "chromosome_config": chromosome_config,
     }
+    if walkway_route:
+        data["walkway_route"] = walkway_route
+        path_objs = opts.get("path_objectives")
+        if path_objs:
+            data["path_objectives"] = list(path_objs)
+        data["path_canopy"] = bool(opts.get("path_canopy"))
+        data["path_canopy_width"] = float(opts.get("path_canopy_width", 3.0) or 3.0)
+        data["path_avoid_buildings"] = bool(path_freeform and opts.get("path_avoid_buildings"))
+    if opts.get("wind_speed_override"):
+        data["wind_speed_override"] = float(opts["wind_speed_override"])
+    if opts.get("wind_dir_override") is not None:
+        data["wind_dir_override"] = float(opts["wind_dir_override"])
+    if opts.get("usage_zones"):
+        data["usage_zones"] = opts["usage_zones"]
+
+    payload = {"action": "optimize", "id": job_id, "data": data}
     return payload, site_pts
+
+
+def _footprint_corners(b: dict) -> list:
+    """(dx, dy) footprint corners about the building's own centroid — rect
+    (w, d, rot) normally, or a star polygon (radius per evenly-spaced
+    angle) when the gene came from freeform mode. Mirrors chromosome.py
+    BuildingGene.footprint_polygon() exactly (same angle convention,
+    starting at 0 and going counter-clockwise) so a podium+tower pair
+    (see chromosome.py BuildingGene.to_gene_dicts — tower arrives as a
+    second, ordinary building dict with its own smaller radii/w/d, same
+    cx/cy) decodes with no special-casing here at all."""
+    radii = b.get("radii")
+    if radii:
+        n = len(radii)
+        pts = []
+        for i, r in enumerate(radii):
+            angle = 2 * math.pi * i / n
+            pts.append((r * math.cos(angle), r * math.sin(angle)))
+        return pts
+    w, d = float(b.get("w", 0.0)), float(b.get("d", 0.0))
+    hw, hd = w / 2, d / 2
+    return [(-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd)]
 
 
 def decode_gene_to_brep(gene_design: dict, floor_height: float = 3.6) -> tuple:
     """
-    Convert design dict → (building_breps, tree_sphere_breps).
-    Buildings: rotated rectangular extrusions.
-    Trees: spheres at canopy centre.
+    Convert design dict → (building_breps, tree_sphere_breps, path_curve).
+    Buildings: rotated rectangular OR star-polygon (freeform) extrusions —
+    a podium+tower pair just yields two Breps here since chromosome.py
+    already emits the tower as a second, independent building dict.
+    Trees: spheres at canopy centre. path_curve: None unless path_freeform
+    evolved a route for this design (see chromosome.py Design.to_dict()).
     """
     if not _RHINO:
-        return [], []
+        return [], [], None
 
     breps = []
     for b in gene_design.get("buildings", []):
         try:
             cx, cy  = float(b["cx"]),  float(b["cy"])
-            w,  d   = float(b["w"]),   float(b["d"])
             rot     = float(b.get("rot", 0.0))
             floors  = int(b.get("floors", 1))
             fh      = float(b.get("floor_height", floor_height))
             h       = floors * fh
-            hw, hd  = w / 2, d / 2
             cosR, sinR = math.cos(math.radians(rot)), math.sin(math.radians(rot))
 
-            corners = [(-hw,-hd), (hw,-hd), (hw,hd), (-hw,hd)]
-            pts3d   = [rg.Point3d(cosR*dx - sinR*dy + cx,
-                                  sinR*dx + cosR*dy + cy, 0.0)
-                       for dx, dy in corners]
+            corners = _footprint_corners(b)
+            # rotation only applies to rect mode — freeform's radii are
+            # already absolute angles, matching footprint_polygon()
+            if not b.get("radii"):
+                pts3d = [rg.Point3d(cosR*dx - sinR*dy + cx,
+                                    sinR*dx + cosR*dy + cy, 0.0)
+                         for dx, dy in corners]
+            else:
+                pts3d = [rg.Point3d(dx + cx, dy + cy, 0.0) for dx, dy in corners]
             poly = rg.PolylineCurve(pts3d + [pts3d[0]])
             srf  = rg.Surface.CreateExtrusion(poly, rg.Vector3d(0, 0, h))
             if srf:
@@ -215,7 +328,16 @@ def decode_gene_to_brep(gene_design: dict, floor_height: float = 3.6) -> tuple:
         except Exception:
             pass
 
-    return breps, tree_breps
+    path_curve = None
+    path_pts = gene_design.get("path")
+    if path_pts and len(path_pts) >= 2:
+        try:
+            pts3d = [rg.Point3d(float(p[0]), float(p[1]), 0.1) for p in path_pts]
+            path_curve = rg.PolylineCurve(pts3d)
+        except Exception:
+            pass
+
+    return breps, tree_breps, path_curve
 
 
 # ────────────────────────────────────────────────────────────────
@@ -285,6 +407,32 @@ def _run_ga_thread(url: str, payload: dict, prog: OptimizationProgress):
         except Exception: pass
 
 
+def zero_feasible_hint(opts: dict) -> str:
+    """0 Pareto designs after a completed run isn't a crash — NSGA-II just
+    never found a feasible individual within n_gen. Verified empirically
+    (see the web app's GAPanel.tsx zero_feasible_hint, same logic ported
+    here): plain rect-mode with 3 buildings needs ~10 generations from
+    random init to reach full feasibility; each advanced option below
+    stacks another simultaneous constraint (freeform's C5 building-overlap
+    /C6 tree-collision get much harder with a large shape_r_range, C7
+    path-avoid-buildings adds yet another)."""
+    active = []
+    if opts.get("freeform"): active.append("freeform buildings")
+    if opts.get("tower_enabled"): active.append("podium+tower massing")
+    if opts.get("path_freeform"): active.append("path freeform")
+    if opts.get("path_avoid_buildings"): active.append("path-avoid-buildings")
+    if opts.get("path_objectives") and len(opts["path_objectives"]) > 1:
+        active.append(f"{len(opts['path_objectives'])} path objectives")
+
+    lines = ["0 Pareto designs — not an error, n_gen wasn't enough for the GA to reach feasibility."]
+    if active:
+        lines.append("Active advanced options: " + ", ".join(active) + " — each stacks another simultaneous constraint.")
+    lines.append("Try: n_gen 50-100, pop_size 40-60.")
+    if opts.get("freeform"):
+        lines.append("Or shrink shape_r_max (e.g. 15 -> 8-10m) — initial feasibility rate rises a lot.")
+    return " ".join(lines)
+
+
 def _send_cancel(url: str, job_id: str):
     """Fire-and-forget cancel message on a short-lived socket."""
     try:
@@ -304,6 +452,7 @@ def _send_cancel(url: str, job_id: str):
 # Output defaults
 pareto_designs    = []
 pareto_geometries = []
+pareto_paths      = []
 best_utci_design  = []
 best_green_design = []
 progress_text     = ""
@@ -325,6 +474,52 @@ try: _pop_size         # noqa
 except NameError: _pop_size = 40
 try: _n_gen            # noqa
 except NameError: _n_gen = 50
+try: _freeform          # noqa
+except NameError: _freeform = False
+try: _n_shape_verts     # noqa
+except NameError: _n_shape_verts = 8
+try: _shape_r_min       # noqa
+except NameError: _shape_r_min = 3.0
+try: _shape_r_max       # noqa
+except NameError: _shape_r_max = 15.0
+try: _tower_enabled            # noqa
+except NameError: _tower_enabled = False
+try: _tower_scale_min          # noqa
+except NameError: _tower_scale_min = 0.35
+try: _tower_scale_max          # noqa
+except NameError: _tower_scale_max = 0.7
+try: _tower_extra_floor_min    # noqa
+except NameError: _tower_extra_floor_min = 2
+try: _tower_extra_floor_max    # noqa
+except NameError: _tower_extra_floor_max = 10
+try: _walkway_curve     # noqa
+except NameError: _walkway_curve = None
+try: _path_objectives   # noqa
+except NameError: _path_objectives = None
+try: _path_canopy       # noqa
+except NameError: _path_canopy = False
+try: _path_canopy_width # noqa
+except NameError: _path_canopy_width = 3.0
+try: _path_freeform     # noqa
+except NameError: _path_freeform = False
+try: _n_path_verts      # noqa
+except NameError: _n_path_verts = 3
+try: _path_offset_min   # noqa
+except NameError: _path_offset_min = -8.0
+try: _path_offset_max   # noqa
+except NameError: _path_offset_max = 8.0
+try: _path_avoid_buildings  # noqa
+except NameError: _path_avoid_buildings = False
+try: _wind_speed        # noqa
+except NameError: _wind_speed = None
+try: _wind_dir          # noqa
+except NameError: _wind_dir = None
+try: _usage_zone_curves    # noqa
+except NameError: _usage_zone_curves = None
+try: _usage_zone_weights   # noqa
+except NameError: _usage_zone_weights = None
+try: _arcade_depth      # noqa
+except NameError: _arcade_depth = 0.0
 try: _server_url       # noqa
 except NameError: _server_url = _DEFAULT_URL
 try: _run              # noqa
@@ -348,14 +543,40 @@ elif _run and not prog.is_running and not prog.is_done:
     elif _site_boundary is None:
         status = "ERROR: site_boundary missing"
     else:
+        opts = {
+            "freeform": bool(_freeform),
+            "n_shape_verts": _n_shape_verts or 8,
+            "shape_r_range": [_shape_r_min or 3.0, _shape_r_max or 15.0],
+            "tower_enabled": bool(_tower_enabled),
+            "tower_scale_range": [_tower_scale_min or 0.35, _tower_scale_max or 0.7],
+            "tower_extra_floor_range": [int(_tower_extra_floor_min or 2), int(_tower_extra_floor_max or 10)],
+            "walkway_route": _curve_to_pts(_walkway_curve) if _walkway_curve is not None else None,
+            "path_objectives": list(_path_objectives) if _path_objectives else None,
+            "path_canopy": bool(_path_canopy),
+            "path_canopy_width": _path_canopy_width or 3.0,
+            "path_freeform": bool(_path_freeform),
+            "n_path_verts": _n_path_verts or 3,
+            "path_offset_range": [_path_offset_min if _path_offset_min is not None else -8.0,
+                                   _path_offset_max if _path_offset_max is not None else 8.0],
+            "path_avoid_buildings": bool(_path_avoid_buildings),
+            "wind_speed_override": _wind_speed,
+            "wind_dir_override": _wind_dir,
+            "usage_zones": [
+                {"polygon": _curve_to_pts(c), "weight": float(_usage_zone_weights[i]) if _usage_zone_weights and i < len(_usage_zone_weights) else 1.0}
+                for i, c in enumerate(_usage_zone_curves or [])
+                if len(_curve_to_pts(c)) >= 3
+            ],
+            "arcade_depth": _arcade_depth or 0.0,
+        }
         payload, pts = build_ga_config(
             _site_boundary, _constraints,
             _n_buildings or 2, _n_trees or 4,
-            _pop_size or 40, _n_gen or 50)
+            _pop_size or 40, _n_gen or 50, opts)
 
         if payload is None:
             status = "ERROR: site_boundary too few points"
         else:
+            state["opts"] = opts  # kept for zero_feasible_hint() on a later poll
             prog.start(payload["id"])
             t = threading.Thread(
                 target=_run_ga_thread,
@@ -376,11 +597,13 @@ pareto        = state["pareto"]
 if pareto:
     pareto_designs = pareto
 
-    geom_list = []
+    geom_list, path_list = [], []
     for entry in pareto:
-        bldgs, trees = decode_gene_to_brep(entry.get("design", {}))
+        bldgs, trees, path_crv = decode_gene_to_brep(entry.get("design", {}))
         geom_list.append(bldgs + trees)
+        path_list.append(path_crv)
     pareto_geometries = geom_list
+    pareto_paths      = path_list
 
     # Best UTCI design
     best_u_idx = min(range(len(pareto)),
@@ -394,3 +617,6 @@ if pareto:
 
     if status not in ("running", "error"):
         status = f"Complete | {len(pareto)} Pareto solutions"
+
+elif status == "complete" and not pareto:
+    status = zero_feasible_hint(state.get("opts", {}))

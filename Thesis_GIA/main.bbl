@@ -70,11 +70,23 @@ Fiala, D., Havenith, G., Br{\"o}de, P., Kampmann, B., and Jendritzky, G.
   regulation.
 \newblock {\em International Journal of Biometeorology}, 56(3):429--441.
 
+\bibitem[Fiala et~al., 2001]{fiala2001computer}
+Fiala, D., Lomas, K.~J., and Stohrer, M. (2001).
+\newblock A computer model of human thermoregulation for a wide range of
+  environmental conditions: the passive system.
+\newblock {\em Journal of Applied Physiology}, 87(5):1957--1972.
+
 \bibitem[Hart et~al., 1968]{hart1968formal}
 Hart, P.~E., Nilsson, N.~J., and Raphael, B. (1968).
 \newblock A formal basis for the heuristic determination of minimum cost paths.
 \newblock {\em IEEE Transactions on Systems Science and Cybernetics},
   4(2):100--107.
+
+\bibitem[Havenith, 2001]{havenith2001individualized}
+Havenith, G. (2001).
+\newblock Individualized model of human thermoregulation for the simulation of
+  heat stress response.
+\newblock {\em Journal of Applied Physiology}, 90(5):1943--1954.
 
 \bibitem[H{\"o}ppe, 1999]{hoppe1999physiological}
 H{\"o}ppe, P. (1999).
@@ -92,6 +104,12 @@ Hu, Y., Cheng, X., Wang, S., Chen, J., Zhao, T., and Dai, E. (2022).
 Jendritzky, G., de~Dear, R., and Havenith, G. (2012).
 \newblock {UTCI}---plus {\c{c}}a change, plus c'est la m{\^e}me chose?
 \newblock {\em International Journal of Biometeorology}, 56(3):403--404.
+
+\bibitem[Kershaw, 2017]{kershaw2017uhi}
+Kershaw, T. (2017).
+\newblock The urban heat island ({UHI}).
+\newblock In {\em Climate Change Resilience in the Urban Environment}, pages
+  4--1 to 4--44. IOP Publishing.
 
 \bibitem[Kipf and Welling, 2017]{kipf2017semi}
 Kipf, T.~N. and Welling, M. (2017).
@@ -176,6 +194,12 @@ Su, Y.-M. and Antoni, J. (2023).
 \newblock Outdoor thermal comfort study on urban areas with various densities
   in taipei.
 \newblock {\em Engineering Proceedings}, 38(1):77.
+
+\bibitem[Subramanian et~al., 2024]{subramanian2024dst}
+Subramanian, R., Benita, F., and Tun{\c{c}}er, B. (2024).
+\newblock A thermal comfort-based decision support tool ({DST}) for
+  context-based walkway design.
+\newblock {\em Energy and Buildings}, 325:114914.
 
 \bibitem[Suzuki and Abe, 1985]{suzuki1985topological}
 Suzuki, S. and Abe, K. (1985).

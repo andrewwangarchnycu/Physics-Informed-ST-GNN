@@ -11,10 +11,10 @@
     以環境部智慧城鄉 IoT 微氣象感測網路建立研究場域之座標參考系統與感測器空間分布；並整合 OpenStreetMap 全域建物足跡與 ETH 全球樹冠高度資料（第~\ref{subsec:v4_real_dataset}節），取代早期單一依賴 NLSC 圖資來源之作法，支援 300 個真實場域之大規模自動化篩選與擷取，作為後續模擬與驗證之地理錨點。
     \item \textbf{模組二：都市形態模擬}（Urban Morphology Simulation）\\
     以 Honeybee／Radiance／EnergyPlus 於 Rhino Grasshopper 環境中執行全場域微氣候逐時模擬，模擬對象為真實擷取之都市量體幾何輸入，取得作為機器學習訓練監督信號之熱壓力目標值（V5：官方光線追蹤與熱傳求解引擎，見第~\ref{sec:ladybug_workflow}節）。
-    \item \textbf{模組三：運算框架 —— 真實都市建物足跡與樓高擷取}（Real-World Building Footprint \& Height Extraction）\\
-    自 NLSC 多重圖資服務融合擷取單一場域之高精度真實建物輪廓與樓層資訊，取代傳統仰賴蒙地卡羅隨機採樣之單一隨機幾何生成方式，與模組一之 OSM 大規模擷取互補，共同使模型驗證得以錨定於實際都市紋理。
+    \item \textbf{模組三：運算框架 ， 真實都市建物足跡與樓高擷取}（Real-World Building Footprint \& Height Extraction）\\
+    自 NLSC 多重圖資服務融合擷取單一場域之高精度真實建物輪廓與樓層資訊，取代傳統仰賴蒙地卡羅（Monte Carlo）隨機採樣之單一隨機幾何生成方式，與模組一之 OSM 大規模擷取互補，共同使模型驗證得以錨定於實際都市紋理。
     \item \textbf{模組四：異質圖建構與 PI-ST-GNN 推理}（Heterogeneous Graph Construction \& Inference）\\
-    將場景幾何轉譯為包含建物節點與空氣評估節點之異質圖，並以物理資訊時空圖神經網路——Physics-Informed Spatio-Temporal Graph Neural Network（PI-ST-GNN，全名於此首次完整標示，後續章節均沿用此縮寫）——低延遲預測全場域 UTCI 熱壓力場。
+    將場景幾何轉譯為包含建物節點與空氣評估節點之異質圖，並以物理資訊時空圖神經網路，Physics-Informed Spatio-Temporal Graph Neural Network（PI-ST-GNN，全名於此首次完整標示，後續章節均沿用此縮寫），低延遲預測全場域 UTCI 熱壓力場。
     \item \textbf{模組五：Grasshopper 介面整合與多目標最佳化}（Multi-Objective Optimization \& Thermal Comfort Walkway Design）\\
     以訓練完成的 GNN 作為代理模型嵌入 NSGA-II 演算法，同步評估都市形態之熱舒適人行動線品質，透過 FastAPI／WebSocket 後端與 Rhino Grasshopper 介面進行即時通訊，支援互動式閉環設計決策。
 \end{enumerate}
@@ -75,17 +75,17 @@
 \subsection{設計動機與限制條件}
 \label{subsec:framework_motivation}
 
-上述五模組之劃分並非任意的工程切割，而是直接對應第~\ref{chapter:intro}章第~\ref{sec:problem}節所揭示之三項研究缺口與其各自之限制條件。模組一、二、三共同回應「資料是否錨定於真實都市紋理」此一限制條件——若訓練資料仍停留於程序化隨機生成之封閉解空間，模型即便在自身測試集上取得高決定係數，仍難以回答「這個模型是否適用於真實案址」之根本問題，此即為何本研究於真實場景資料集（第~\ref{sec:v4_validation}節）中將建物幾何、樹冠、氣象輸入與微氣候模擬引擎全面替換為 OpenStreetMap、ETH 全球樹冠高度、環境部 IoT 逐時實測資料，以及 Radiance／EnergyPlus 光線追蹤與熱傳求解（V5），而非僅止於程序化模擬或近似式引擎的自我驗證。模組四回應「單次推理延遲是否落在設計迭代可承受之量級」此一限制條件，這是決定代理模型能否被實際嵌入 NSGA-II 演算法內迴圈、而非僅作為離線批次分析工具的關鍵前提；若代理模型之單次推理仍需以分鐘計，則第~\ref{sec:nsga2}節所述之數十代演化搜尋將重新落入與高擬真度模擬引擎相同的運算瓶頸，代理模型之存在意義將大打折扣。模組五回應「運算結果是否能實際回饋至建築設計決策」此一限制條件——一個精度再高的預測模型，若缺乏與 Rhino/Grasshopper 等建築師慣用設計環境的介面整合，其產出便難以直接進入方案發展流程；此一限制條件正是本研究選擇以 FastAPI／WebSocket 即時通訊、而非離線批次匯出報表作為系統輸出形式的核心理由。
+上述五模組之劃分並非任意的工程切割，而是直接對應第~\ref{chapter:intro}章第~\ref{sec:problem}節所揭示之三項研究缺口與其各自之限制條件。模組一、二、三共同回應「資料是否錨定於真實都市紋理」此一限制條件，若訓練資料仍停留於程序化隨機生成之封閉解空間，模型即使在自身測試集上取得高決定係數，仍難以回答「這個模型是否適用於真實案址」之根本問題，此即為何本研究於真實場景資料集（第~\ref{sec:v4_validation}節）中將建物幾何、樹冠、氣象輸入與微氣候模擬引擎全面替換為 OpenStreetMap、ETH 全球樹冠高度、環境部 IoT 逐時實測資料，以及 Radiance／EnergyPlus 光線追蹤與熱傳求解（V5），而非僅止於程序化模擬或近似式引擎的自我驗證。模組四回應「單次推理延遲是否落在設計迭代可承受之量級」此一限制條件，這是決定代理模型能否被實際嵌入 NSGA-II 演算法內迴圈、而非僅作為離線批次分析工具的關鍵前提；若代理模型之單次推理仍需以分鐘計，則第~\ref{sec:nsga2}節所述之數十代演化搜尋將重新落入與高擬真度模擬引擎相同的運算瓶頸，代理模型之存在意義將大打折扣。模組五回應「運算結果是否能實際回饋至建築設計決策」此一限制條件，一個精度再高的預測模型，若缺乏與 Rhino/Grasshopper 等建築師慣用設計環境的介面整合，其產出便難以直接進入方案發展流程；此一限制條件正是本研究選擇以 FastAPI／WebSocket 即時通訊、而非離線批次匯出報表作為系統輸出形式的核心理由。
 
 \subsection{模組化之必要性論證}
 \label{subsec:framework_modularity}
 
-本研究刻意採用模組化架構，而非將地理資訊擷取、模擬取樣與模型訓練整合為單一不可拆解的端到端流程，原因有三。其一，\textbf{資料來源之可替換性}：模組一至三所處理之地理資訊來源本質上具有高度異質性與時效性——政府開放圖資之圖層版本會定期更新、OSM 標籤完整度因地區而異、IoT 測站布建範圍逐年擴增——若將資料擷取邏輯與下游模型訓練緊密耦合，任何資料來源之變動都將牽動整個系統的重新設計；模組化設計使模組三之建物擷取方法（OSM 批次擷取或三服務融合向量化）能被獨立替換或並行使用，而不影響模組四、五之圖神經網路架構與最佳化邏輯。其二，\textbf{驗證責任之可分離性}：模組二（都市形態模擬）之輸出品質決定了模組四訓練標籤之上限，若二者未被清楚劃分為獨立模組，模型預測誤差將難以歸因於「模擬引擎本身之物理近似限制」或「圖神經網路之學習能力不足」，此一可歸因性正是第~\ref{sec:limitations}節局限性討論得以逐條追溯原因、而非籠統歸咎於「模型精度不足」的方法論基礎。其三，\textbf{部署環境之可攜性}：模組五之 FastAPI／WebSocket 後端與 Grasshopper 前端刻意與模組一至四之訓練流程解耦，使得同一套已訓練完成之代理模型檔案，能在不同硬體環境（訓練用 GPU 工作站與設計端筆記型電腦）之間直接搬遷部署，訓練與推理兩端無需共用相同的資料前處理程式碼路徑。
+本研究刻意採用模組化架構，而非將地理資訊擷取、模擬取樣與模型訓練整合為單一不可拆解的端到端流程，原因有三。其一，\textbf{資料來源之可替換性}：模組一至三所處理之地理資訊來源本質上具有高度異質性與時效性，政府開放圖資之圖層版本會定期更新、OSM 標籤完整度因地區而異、IoT 測站布建範圍逐年擴增，若將資料擷取邏輯與下游模型訓練緊密耦合，任何資料來源之變動都將牽動整個系統的重新設計；模組化設計使模組三之建物擷取方法（OSM 批次擷取或三服務融合向量化）能被獨立替換或並行使用，而不影響模組四、五之圖神經網路架構與最佳化邏輯。其二，\textbf{驗證責任之可分離性}：模組二（都市形態模擬）之輸出品質決定了模組四訓練標籤之上限，若二者未被清楚劃分為獨立模組，模型預測誤差將難以歸因於「模擬引擎本身之物理近似限制」或「圖神經網路之學習能力不足」，此一可歸因性正是第~\ref{sec:limitations}節局限性討論得以逐條追溯原因、而非籠統歸咎於「模型精度不足」的方法論基礎。其三，\textbf{部署環境之可攜性}：模組五之 FastAPI／WebSocket 後端與 Grasshopper 前端刻意與模組一至四之訓練流程解耦，使得同一套已訓練完成之代理模型檔案，能在不同硬體環境（訓練用 GPU 工作站與設計端筆記型電腦）之間直接搬遷部署，訓練與推理兩端無需共用相同的資料前處理程式碼路徑。
 
 \subsection{PI-ST-GNN 全名與可解釋性定位}
 \label{subsec:framework_interpretability}
 
-PI-ST-GNN（Physics-Informed Spatio-Temporal Graph Neural Network，物理資訊時空圖神經網路）此一命名之三個組成部分，分別對應模型設計中三項刻意保留的可解釋性錨點，而非僅為技術堆疊之標籤。「Physics-Informed」對應第~\ref{sec:physics_loss}節之三項物理資訊軟約束損失（輻射一致性、時序平滑性、風場阻滯），其設計動機並非單純追求數值精度之提升，而是確保模型輸出可被人類專家以物理常識直接檢核——例如陰影區之預測溫度不應高於日照區，此一可檢核性使建築師與口試委員得以在不理解模型內部權重的前提下，仍能對模型輸出之合理性進行判斷。「Spatio-Temporal」對應模型同時處理空間關係型圖卷積（第~\ref{subsec:rgcn}節 RGCN）與時序演化（第~\ref{subsec:lstm}節 LSTM 暖啟動機制）雙重結構，使模型輸出之全日 11 時段熱壓力場彼此之間具有物理上合理的連續性，而非各時步獨立、可能出現突兀跳動的離散預測。「Graph Neural Network」則對應第~\ref{sec:graph_construction}節以異質圖顯式編碼建物與空氣節點間之遮蔽、對流、蒸散、語義、毗鄰五類因果關係邊，使模型之訊息傳遞路徑本身即具備可追溯性——第~\ref{subsec:trustworthiness}節之 GNNExplainer 分析，即是沿著這些顯式邊類型回溯特定預測值之主要貢獻來源，此一可解釋性分析路徑，在純像素卷積或全連接黑盒模型中並不存在對應的結構基礎。
+PI-ST-GNN（Physics-Informed Spatio-Temporal Graph Neural Network，物理資訊時空圖神經網路）此一命名之三個組成部分，分別對應模型設計中三項刻意保留的可解釋性錨點，而非僅為技術堆疊之標籤。「Physics-Informed」對應第~\ref{sec:physics_loss}節之三項物理資訊軟約束損失（輻射一致性、時序平滑性、風場阻滯），其設計動機並非單純追求數值精度之提升，而是確保模型輸出可被人類專家以物理常識直接檢核，例如陰影區之預測溫度不應高於日照區，此一可檢核性使建築師與口試委員得以在不理解模型內部權重的前提下，仍能對模型輸出之合理性進行判斷。「Spatio-Temporal」對應模型同時處理空間關係型圖卷積（第~\ref{subsec:rgcn}節 RGCN）與時序演化（第~\ref{subsec:lstm}節 LSTM 暖啟動機制）雙重結構，使模型輸出之全日 11 時段熱壓力場彼此之間具有物理上合理的連續性，而非各時步獨立、可能出現突兀跳動的離散預測。「Graph Neural Network」則對應第~\ref{sec:graph_construction}節以異質圖顯式編碼建物與空氣節點間之遮蔽、對流、蒸散、語義、毗鄰五類因果關係邊，使模型之訊息傳遞路徑本身即具備可追溯性，第~\ref{subsec:trustworthiness}節之 GNNExplainer 分析，即是沿著這些顯式邊類型回溯特定預測值之主要貢獻來源，此一可解釋性分析路徑，在純像素卷積或全連接黑盒模型中並不存在對應的結構基礎。
 
 \subsection{與 UrbanGraph 之關係}
 \label{subsec:framework_urbangraph_relation}
@@ -95,7 +95,7 @@ PI-ST-GNN（Physics-Informed Spatio-Temporal Graph Neural Network，物理資訊
 \subsection{設計原則小結}
 \label{subsec:framework_principles}
 
-綜合上述四小節，本研究整合運算框架之設計可歸納為三項一貫原則：（一）\textbf{真實性優先於規模}——寧可縮小訓練場景數量（V5 之 300 個真實場景），也優先確保幾何、氣象與物理模擬引擎均錨定於真實世界，而非以程序化生成手段換取更大但脫離真實紋理的資料規模；（二）\textbf{延遲預算驅動架構選型}——模組四之圖神經網路架構選型（RGCN 而非全連接網路、代理模型而非直接呼叫模擬引擎）之根本考量始終是能否落在模組五 NSGA-II 演化搜尋所能負擔之延遲預算內，而非單純追求排行榜式的精度極大化；（三）\textbf{可解釋性作為架構約束、而非事後補充}——第~\ref{subsec:framework_interpretability}節所述之物理資訊損失與顯式異質邊設計，於架構設計階段即已納入考量，使第~\ref{subsec:trustworthiness}節之可解釋性分析得以有明確的結構基礎可供回溯，而非在模型訓練完成後才回頭嘗試以事後方法（post-hoc）解釋一個純黑盒模型的行為。
+綜合上述四小節，本研究整合運算框架之設計可歸納為三項一貫原則：（一）\textbf{真實性優先於規模}，寧可縮小訓練場景數量（V5 之 300 個真實場景），也優先確保幾何、氣象與物理模擬引擎均錨定於真實世界，而非以程序化生成手段換取更大但脫離真實紋理的資料規模；（二）\textbf{延遲預算驅動架構選型}，模組四之圖神經網路架構選型（RGCN 而非全連接網路、代理模型而非直接呼叫模擬引擎）之根本考量始終是能否落在模組五 NSGA-II 演化搜尋所能負擔之延遲預算內，而非單純追求排行榜式的精度極大化；（三）\textbf{可解釋性作為架構約束、而非事後補充}，第~\ref{subsec:framework_interpretability}節所述之物理資訊損失與顯式異質邊設計，於架構設計階段即已納入考量，使第~\ref{subsec:trustworthiness}節之可解釋性分析得以有明確的結構基礎可供回溯，而非在模型訓練完成後才回頭嘗試以事後方法（post-hoc）解釋一個純黑盒模型的行為。
 
 
 \section{模組一：基本 GIS 資訊建構}
@@ -110,7 +110,7 @@ PI-ST-GNN（Physics-Informed Spatio-Temporal Graph Neural Network，物理資訊
     \label{fig:site_context}
 \end{figure}
 
-上圖 (a) 為台灣全島尺度，紅框標示真實場景資料集之擴大研究區域、紅星標示陽明交大光復校區錨點；(b) 為擴大研究區域之真實 IoT 感測器（藍點，2,018 站）與 300 個選定真實訓練場景（綠點）之空間分布；(c) 為一個真實 $80\times80$ 公尺場景之幾何：真實 OSM 建物量體、ETH 樹冠與空氣評估節點格點——取代早期版本之程序化示意場景，直接以真實地理幾何呈現場域尺度。
+上圖 (a) 為台灣全島尺度，紅框標示真實場景資料集之擴大研究區域、紅星標示陽明交大光復校區錨點；(b) 為擴大研究區域之真實 IoT 感測器（藍點，2,018 站）與 300 個選定真實訓練場景（綠點）之空間分布；(c) 為一個真實 $80\times80$ 公尺場景之幾何：真實 OSM 建物量體、ETH 樹冠與空氣評估節點格點，取代早期版本之程序化示意場景，直接以真實地理幾何呈現場域尺度。
 
 \subsection{建物圖資取用流程與場景篩選演算法}
 \label{subsec:crs_sources}
@@ -166,7 +166,7 @@ PI-ST-GNN（Physics-Informed Spatio-Temporal Graph Neural Network，物理資訊
 \subsection{真實場景訓練資料集}
 \label{subsec:v4_real_dataset}
 
-為使模型訓練直接立基於真實都市地理資訊而非全然程序化生成之幾何，本研究於前述 GIS 圖資基礎上，建立一套完全以真實資料驅動之 300 場景訓練資料集。此一真實場景之選址、地理資料與氣象邊界條件，同時是本研究最終採用之 V5 主要模型與其前身（V1--V4，見第~\ref{sec:v4_validation}節）共用之基礎——僅下游之微氣候模擬引擎（第~\ref{sec:ladybug_workflow}節）與異質圖動態邊建構方法（第~\ref{subsec:edges}節）有所差異，場址、建物、樹冠與 IoT 氣象等地理資料本身並無版本間差異。其選址以陽明交通大學光復校區為錨點，為達科學可信之取樣數而將搜尋範圍擴及新竹市、新竹縣、桃園市、苗栗縣與臺中市；候選場址直接取自環境部 IoT 測站之真實座標（去重至最小間距 150 公尺，避免 $80\times80$ 公尺場域重疊），並逐一檢核以下四項條件，僅保留同時滿足全部條件者：
+為使模型訓練直接立基於真實都市地理資訊而非全然程序化生成之幾何，本研究於前述 GIS 圖資基礎上，建立一套完全以真實資料驅動之 300 場景訓練資料集。此一真實場景之選址、地理資料與氣象邊界條件，同時是本研究最終採用之 V5 主要模型與其前身（V1--V4，見第~\ref{sec:v4_validation}節）共用之基礎，僅下游之微氣候模擬引擎（第~\ref{sec:ladybug_workflow}節）與異質圖動態邊建構方法（第~\ref{subsec:edges}節）有所差異，場址、建物、樹冠與 IoT 氣象等地理資料本身並無版本間差異。其選址以陽明交通大學光復校區為錨點，為達科學可信之取樣數而將搜尋範圍擴及新竹市、新竹縣、桃園市、苗栗縣與臺中市；候選場址直接取自環境部 IoT 測站之真實座標（去重至最小間距 150 公尺，避免 $80\times80$ 公尺場域重疊），並逐一檢核以下四項條件，僅保留同時滿足全部條件者：
 
 \begin{enumerate}
     \item \textbf{真實建物幾何（陰影訊息）：}場域 120 公尺陰影脈絡範圍內至少含 3 棟真實 OSM 建物足跡，且至少 1 棟位於場域中心 70 公尺內，確保場景具真實建物量體與陰影結構；
@@ -193,7 +193,7 @@ PI-ST-GNN（Physics-Informed Spatio-Temporal Graph Neural Network，物理資訊
     \label{fig:scene_array}
 \end{figure}
 
-圖~\ref{fig:scene_array} 所示之靜態幾何多樣性，於逐時模擬後進一步轉譯為隨時間演變之熱壓力場。圖~\ref{fig:heatmap_grid} 取其中 9 個場景（依喬木數量遞增排序），以 V5 Radiance／EnergyPlus 模擬引擎（第~\ref{sec:ladybug_workflow}節）呈現 08:00 至 18:00 六個代表時步之 UTCI 熱力圖並列結果，各時步之數值皆為該場景所屬月份之模擬代表值，非跨月平均。可見隨喬木數量增加，場域內低溫（藍綠）區域範圍隨之擴大；各場景之熱壓力峰值時段普遍集中於太陽仰角最高之 10:00--14:00，午後（16:00--18:00）則隨太陽輻射減弱而回落——此一逐時演變之空間熱壓力型態，即為第~\ref{sec:graph_construction}節異質圖動態邊（\texttt{shadow}、\texttt{veg\_et}、\texttt{convective}）所需學習之核心監督訊號來源。
+圖~\ref{fig:scene_array} 所示之靜態幾何多樣性，於逐時模擬後進一步轉譯為隨時間演變之熱壓力場。圖~\ref{fig:heatmap_grid} 取其中 9 個場景（依喬木數量遞增排序），以 V5 Radiance／EnergyPlus 模擬引擎（第~\ref{sec:ladybug_workflow}節）呈現 08:00 至 18:00 六個代表時步之 UTCI 熱力圖並列結果，各時步之數值皆為該場景所屬月份之模擬代表值，非跨月平均。可見隨喬木數量增加，場域內低溫（藍綠）區域範圍隨之擴大；各場景之熱壓力峰值時段普遍集中於太陽仰角最高之 10:00--14:00，午後（16:00--18:00）則隨太陽輻射減弱而回落，此一逐時演變之空間熱壓力型態，即為第~\ref{sec:graph_construction}節異質圖動態邊（\texttt{shadow}、\texttt{veg\_et}、\texttt{convective}）所需學習之核心監督訊號來源。
 
 \begin{figure}[htbp]
     \centering
@@ -203,7 +203,7 @@ PI-ST-GNN（Physics-Informed Spatio-Temporal Graph Neural Network，物理資訊
 \end{figure}
 
 
-\section{模組二：都市形態模擬——物理式微氣候逐時模擬}
+\section{模組二：都市形態模擬，物理式微氣候逐時模擬}
 \label{sec:ladybug_workflow}
 
 微氣候逐時模擬以 Ladybug Tools 生態系之 Honeybee／Radiance／EnergyPlus 官方 \texttt{utci\_comfort\_map} recipe 實作，逐一評估場景內每個空氣節點之逐時熱壓力目標值 $T_a, \text{MRT}, V_a, \text{RH}, \text{UTCI}$。其運算核心包含四個相互耦合之真實物理求解模組：
@@ -217,11 +217,11 @@ PI-ST-GNN（Physics-Informed Spatio-Temporal Graph Neural Network，物理資訊
 
 UTCI 直接取自 \texttt{utci\_comfort\_map} recipe 之原生多項式輸出（不再另行呼叫 \texttt{pythermalcomfort} 套件重新合成）。模擬時段涵蓋 08:00 至 18:00 共 11 個整點時步（$T = 11$），捕捉日間熱壓力最嚴峻之逐時變化軌跡。
 
-需說明者：本研究之微氣候模擬引擎歷經 V1--V4 之自製 Python 物理近似模型（幾何射線近似 SVF 與陰影、地表能量平衡經驗式 MRT，\textbf{未}呼叫任何外部模擬套件），至 V5 起正式改採上述 Radiance 6.2.1（光線追蹤）與 EnergyPlus 25.1.0（建物熱傳求解）之官方模擬流程——此一轉換之完整比較與 V1--V4 近似引擎之瑕疵揭露，見第~\ref{sec:v4_validation}節與附錄~\ref{appx:dynamic_edges_fix}。V5 現行版本仍有以下已知殘餘限制：（一）風場以每場景單一參考風速代表，未逐點求解街谷尺度繞流；（二）建物外殼構造採 ASHRAE 標準構造假設，而非逐棟真實材料實測；（三）陰影判定之來源索引（哪一建物／喬木造成特定節點陰影）為幾何後處理之推導代理值，非 recipe 原生輸出。上述限制均不影響 UTCI 本身之物理求解性質，但為後續研究可精進之方向，詳見第~\ref{sec:limitations}節。
+需說明者：本研究之微氣候模擬引擎歷經 V1--V4 之自製 Python 物理近似模型（幾何射線近似 SVF 與陰影、地表能量平衡經驗式 MRT，\textbf{未}呼叫任何外部模擬套件），至 V5 起正式改採上述 Radiance 6.2.1（光線追蹤）與 EnergyPlus 25.1.0（建物熱傳求解）之官方模擬流程，此一轉換之完整比較與 V1--V4 近似引擎之瑕疵揭露，見第~\ref{sec:v4_validation}節與附錄~\ref{appx:dynamic_edges_fix}。V5 現行版本仍有以下已知殘餘限制：（一）風場以每場景單一參考風速代表，未逐點求解街谷尺度繞流；（二）建物外殼構造採 ASHRAE 標準構造假設，而非逐棟真實材料實測；（三）陰影判定之來源索引（哪一建物／喬木造成特定節點陰影）為幾何後處理之推導代理值，非 recipe 原生輸出。上述限制均不影響 UTCI 本身之物理求解性質，但為後續研究可精進之方向，詳見第~\ref{sec:limitations}節。
 
 氣象邊界條件於第~\ref{subsec:v4_real_dataset}節之真實場景資料集中，直接採用各場景所在地之環境部 IoT 測站真實逐時氣溫與相對濕度（經合理性驗證，故障測站退回中央氣象署區域觀測）、中央氣象署測站真實風速，以及區域 TMY（Typical Meteorological Year）EPW 之實測日射剖面（因 CWA 該測站未提供日射觀測，故日射採區域典型氣象年之實測輻射，而非場景當日觀測），並由 \texttt{13\_build\_scenario\_epw\_v5.py} 逐場景合成對應之客製化 EPW 檔案供 Radiance／EnergyPlus 讀取；此一設計使模擬之熱壓力目標值錨定於真實觀測氣候。
 
-此一模擬流程對每個場景輸出逐時之全場域 UTCI，即為機器學習之監督標籤。圖~\ref{fig:timestep_utci} 以四個真實場景示範此一熱舒適訓練資料之生成：各列為一場景，各行為 08:00 至 18:00 之代表時步，節點顏色為 Radiance／EnergyPlus 模擬之逐時 UTCI。可清楚觀察到熱壓力於日間之累積與消退（清晨低、正午高、傍晚回落），以及真實建物與植栽在各時步所投射之陰影所形成之持續性空間結構——此即時空圖神經網路所需學習之「幾何—時序—熱壓力」映射關係之資料來源。
+此一模擬流程對每個場景輸出逐時之全場域 UTCI，即為機器學習之監督標籤。圖~\ref{fig:timestep_utci} 以四個真實場景示範此一熱舒適訓練資料之生成：各列為一場景，各行為 08:00 至 18:00 之代表時步，節點顏色為 Radiance／EnergyPlus 模擬之逐時 UTCI。可清楚觀察到熱壓力於日間之累積與消退（清晨低、正午高、傍晚回落），以及真實建物與植栽在各時步所投射之陰影所形成之持續性空間結構，此即時空圖神經網路所需學習之「幾何—時序—熱壓力」映射關係之資料來源。
 
 \begin{figure}[htbp]
     \centering
@@ -233,13 +233,13 @@ UTCI 直接取自 \texttt{utci\_comfort\_map} recipe 之原生多項式輸出（
 此一模擬工作流之輸出，除作為機器學習訓練之監督信號外，亦是第~\ref{sec:nsga2}節熱舒適人行動線評估與多目標最佳化之基準比對依據。
 
 
-\section{模組三：真實都市建物足跡與樓高擷取——開放街圖（OSM）真實建物與地表鋪面圖資擷取}
+\section{模組三：真實都市建物足跡與樓高擷取，開放街圖（OSM）真實建物與地表鋪面圖資擷取}
 \label{sec:building_extraction}
 
 \subsection{既有隨機生成方法之侷限}
 \label{subsec:parametric_limitation}
 
-模型訓練所需的大規模場景資料集，傳統上由隨機幾何採樣器（Stochastic Geometry Sampler）以蒙地卡羅法在容積率（FAR）、建蔽率（BCR）與縮退規範之法規約束下生成：每個場景包含 2--5 棟建築（矩形或 L 形平面、面寬與進深各 5--25m、樓層數 2--12 層）與 2--5 棵喬木（高度 4--12m），共產生 300 個合法場景。此方法能有效覆蓋法規允許之形態解空間，但其產出之建物量體、棟數關係、街廓紋理與地表覆蓋均為程序化生成，與真實都市紋理之棟距、街廓尺度、樓高分布與鋪面異質性統計特性未必一致，使模型於真實場地應用時的一般化可信度難以驗證。因此，本研究以開放街圖（OpenStreetMap, OSM）之真實建物足跡、樓高與地表覆蓋圖資，全面取代訓練場景之程序化幾何輸入，詳見以下兩小節；既有隨機生成方法則保留作為第~\ref{sec:v4_validation}節之對照資料集。圖~\ref{fig:scenarios} 示例六個典型隨機生成場景，可見其建築量體雖滿足法規約束，但棟距、朝向與棟數關係呈現均質化之程序化特徵，與圖~\ref{fig:scene_array} 之真實場景紋理形成對照。
+模型訓練所需的大規模場景資料集，傳統上由隨機幾何採樣器（Stochastic Geometry Sampler）以蒙地卡羅法（Monte Carlo Method）在容積率（FAR）、建蔽率（BCR）與縮退規範之法規約束下生成：每個場景包含 2--5 棟建築（矩形或 L 形平面、面寬與進深各 5--25m、樓層數 2--12 層）與 2--5 棵喬木（高度 4--12m），共產生 300 個合法場景。此方法能有效覆蓋法規允許之形態解空間，但其產出之建物量體、棟數關係、街廓紋理與地表覆蓋均為程序化生成，與真實都市紋理之棟距、街廓尺度、樓高分布與鋪面異質性統計特性未必一致，使模型於真實場地應用時的一般化可信度難以驗證。因此，本研究以開放街圖（OpenStreetMap, OSM）之真實建物足跡、樓高與地表覆蓋圖資，全面取代訓練場景之程序化幾何輸入，詳見以下兩小節；既有隨機生成方法則保留作為第~\ref{sec:v4_validation}節之對照資料集。圖~\ref{fig:scenarios} 示例六個典型隨機生成場景，可見其建築量體雖滿足法規約束，但棟距、朝向與棟數關係呈現均質化之程序化特徵，與圖~\ref{fig:scene_array} 之真實場景紋理形成對照。
 
 \begin{figure}[htbp]
     \centering
@@ -254,7 +254,7 @@ UTCI 直接取自 \texttt{utci\_comfort\_map} recipe 之原生多項式輸出（
 
 以線上 Overpass API 逐場景查詢建物圖資，在 300 個場景之取樣規模下面臨兩項限制：公開服務之流量限制使查詢頻繁逾時或遭拒，且每次查詢之網路延遲使批次取樣耗時不可控。本研究因此改採離線區域擷取：一次性下載 Geofabrik 釋出之臺灣區域 \texttt{.osm.pbf} 封裝檔，以 pyosmium 函式庫解析全部建物與地表覆蓋要素於研究區域邊界框內者，建立含 STRtree 空間索引之常駐記憶體資料結構；此後任一場景之建物與材質查詢即為純記憶體之空間索引查詢，無需再次連線。
 
-建物幾何之萃取僅處理封閉方式（Closed Way）——即端點座標相同、由 OSM 節點座標依序連接而成之多邊形——此涵蓋研究區域內絕大多數建物；由關係（Relation）組成之少數大型建物複合體多邊形未納入處理範圍，如實計入未擷取項目，而非以近似輪廓填補。建物樓高之判讀依序嘗試 \texttt{height}、\texttt{building:height} 標籤，其次以 \texttt{building:levels} 樓層數乘以標準層高（3.6 公尺）推算；當標籤含分號分隔之多值（如合併建物之 \texttt{building:levels="11;10;12"}，反映該建物實際由不同樓高之區塊合併登錄）時，取各值之平均。當上述來源皆缺失時，以三層樓（10.8 公尺）之預設值回填，並以布林旗標標記該筆高度之真實性——僅當高度直接來自 OSM 標籤時計為真實，回填值不計入；此一標記機制使第~\ref{subsec:v4_real_dataset}節得以逐場景統計真實樓高之比例。
+建物幾何之萃取僅處理封閉方式（Closed Way），即端點座標相同、由 OSM 節點座標依序連接而成之多邊形，此涵蓋研究區域內絕大多數建物；由關係（Relation）組成之少數大型建物複合體多邊形未納入處理範圍，如實計入未擷取項目，而非以近似輪廓填補。建物樓高之判讀依序嘗試 \texttt{height}、\texttt{building:height} 標籤，其次以 \texttt{building:levels} 樓層數乘以標準層高（3.6 公尺）推算；當標籤含分號分隔之多值（如合併建物之 \texttt{building:levels="11;10;12"}，反映該建物實際由不同樓高之區塊合併登錄）時，取各值之平均。當上述來源皆缺失時，以三層樓（10.8 公尺）之預設值回填，並以布林旗標標記該筆高度之真實性，僅當高度直接來自 OSM 標籤時計為真實，回填值不計入；此一標記機制使第~\ref{subsec:v4_real_dataset}節得以逐場景統計真實樓高之比例。
 
 
 \subsection{OSM 地表鋪面與材質圖資擷取}
@@ -280,10 +280,10 @@ UTCI 直接取自 \texttt{utci\_comfort\_map} recipe 之原生多項式輸出（
 OSM 離線區域擷取雖能支撐 300 場景規模之批次訓練資料建構，其建物樓高標籤覆蓋率有限；對於需要高精度樓高驗證之單一場地案例研究（第~\ref{chapter:results}章），本研究另建立一套以政府開放圖資為來源之三服務融合建物向量化方法，作為 OSM 之互補驗證來源。真實建物量體之擷取面臨一項核心限制：單一圖資來源難以同時提供精確幾何輪廓與樓層屬性。TOPO01K 圖層雖標註樓高文字，但其柵格化 hatch 填充在高縮放層級下受制圖線寬影響而破碎為大量細小連通元件，直接以連通元件分析取得的建物遮罩並不可靠；B5000 與 EMAP 雖幾何品質較佳，卻不含樓層資訊。本研究因此設計一套三服務交叉驗證方法，讓三個各有所長、各有所缺的圖資來源互補：
 
 \begin{enumerate}
-    \item \textbf{建物範圍重建：}將 TOPO01K 之粉紅色填色像素與黑色線繪像素（外框、內部 hatch、樓高文字）聯集為單一「建物範圍遮罩」，而非僅取粉紅色填色本身 —— 因為 hatch 線條與填色像素在製圖時緊密交疊，聯集遮罩可還原被 hatch 切割破碎的填色區域至建物尺度之完整連通元件，且無需透過形態學膨脹等會扭曲邊界的操作。
+    \item \textbf{建物範圍重建：}將 TOPO01K 之粉紅色填色像素與黑色線繪像素（外框、內部 hatch、樓高文字）聯集為單一「建物範圍遮罩」，而非僅取粉紅色填色本身 ， 因為 hatch 線條與填色像素在製圖時緊密交疊，聯集遮罩可還原被 hatch 切割破碎的填色區域至建物尺度之完整連通元件，且無需透過形態學膨脹等會扭曲邊界的操作。
     \item \textbf{粗細線分離：}以形態學開運算（Morphological Opening）對建物範圍內之黑色線像素進行處理，去除短而細之斜向 hatch 筆劃，保留較粗、較連續之樓高分區邊界線，藉此將單一建物範圍細分為對應各自獨立樓高之子區塊。
     \item \textbf{子區塊輪廓萃取：}對每一子區塊以 OpenCV \citep{bradski2000opencv} 實作之邊界追蹤演算法（cv2.\allowbreak findContours，基於 Suzuki \& Abe 之拓樸邊界追蹤法 \citep{suzuki1985topological}）取得次像素封閉輪廓，再以 Douglas--Peucker 演算法 \citep{douglas1973algorithms} 化簡為平滑多邊形，作為該樓高分區之向量化幾何輸出。
-    \item \textbf{多字元群集樓高辨識：}掃描每一子區塊內部之黑色文字像素群集（依尺寸與長寬比篩除細長之殘留 hatch 筆劃），對每一候選群集個別以 Tesseract OCR 引擎 \citep{smith2007overview} 執行光學文字辨識，取代僅於整棟建物幾何中心點單次辨識之作法 —— 大型建物複合體內常包含多個並列之不同樓高分區（如 \texttt{6R}、\texttt{5R}、\texttt{4R} 並列），單次中心點辨識幾乎必然錯過實際文字位置。
+    \item \textbf{多字元群集樓高辨識：}掃描每一子區塊內部之黑色文字像素群集（依尺寸與長寬比篩除細長之殘留 hatch 筆劃），對每一候選群集個別以 Tesseract OCR 引擎 \citep{smith2007overview} 執行光學文字辨識，取代僅於整棟建物幾何中心點單次辨識之作法 ， 大型建物複合體內常包含多個並列之不同樓高分區（如 \texttt{6R}、\texttt{5R}、\texttt{4R} 並列），單次中心點辨識幾乎必然錯過實際文字位置。
     \item \textbf{跨服務信心度評估：}將每一子區塊之向量化輪廓分別與 B5000 黑線封閉區域、EMAP 淡紫灰填色區域進行像素重疊率比對，依兩項驗證來源之通過情形標記高／中／低信心度，供後續篩選使用。
 \end{enumerate}
 
@@ -307,13 +307,13 @@ OSM 離線區域擷取雖能支撐 300 場景規模之批次訓練資料建構�
 本研究之三類幾何來源並非互斥替代，而依各自之取樣規模與精度優勢分工：OSM 離線區域擷取（第~\ref{subsec:osm_building_extraction}節）支撐 300 場景大規模真實訓練資料集，以真實足跡與地表覆蓋換取模型訓練分佈與真實都市紋理之統計一致性；三服務融合方法（本節）提供單一場地之高精度樓高驗證，作為第~\ref{chapter:results}章案例研究與 NSGA-II 最佳化之現況基準（Baseline）；既有隨機生成場景則保留作為第~\ref{sec:v4_validation}節之對照資料集，用以檢驗真實地理環境訓練相對於程序化幾何訓練之外部效度差異。第~\ref{chapter:results}章之案例研究以三服務融合方法擷取之真實建物足跡作為場地現況輸入，評估模型於未見過真實幾何配置下之一般化表現。
 
 
-\section{模組四：異質圖建構與 PI-ST-GNN 推理——異質圖建構流程}
+\section{模組四：異質圖建構與 PI-ST-GNN 推理，異質圖建構流程}
 \label{sec:graph_construction}
 
 \subsection{節點類型與特徵設計}
 \label{subsec:nodes}
 
-都市微氣候系統中，空間元素的物理特性差異顯著——建築物為不透氣剛體，主導陰影投射與風場阻滯；空氣評估點為連續流體場採樣，承載氣象時序資訊。本研究因此採用\textbf{異質圖}（Heterogeneous Graph）結構，將兩類節點分別賦予不同語義維度的特徵向量：
+都市微氣候系統中，空間元素的物理特性差異顯著，建築物為不透氣剛體，主導陰影投射與風場阻滯；空氣評估點為連續流體場採樣，承載氣象時序資訊。本研究因此採用\textbf{異質圖}（Heterogeneous Graph）結構，將兩類節點分別賦予不同語義維度的特徵向量：
 
 \noindent\textbf{建物節點（Object Nodes，$\mathcal{V}_{\text{obj}}$）}
 
@@ -374,12 +374,12 @@ OSM 離線區域擷取雖能支撐 300 場景規模之批次訓練資料建構�
 
 式中 $\text{GHI}$（W/m$^2$）為太陽總輻照度（來自 EPW 逐時資料），$h_c$（W/m$^2$K）為對流換熱係數（本研究設定為 10 W/m$^2$K）。此估算方法在忽略長波輻射再輻射與儲熱效應的一階近似下，能有效代表都市鋪面之熱輻射貢獻 \citep{oke1988street}。
 
-表~\ref{tab:obj_features}、\ref{tab:air_features} 所定義之特徵向量彼此並非孤立的數字欄位，而是共同描述同一個都市街道剖面中的物理幾何關係：太陽仰角決定建物之陰影投射範圍（對應 \texttt{shadow} 旗標）與喬木冠層之樹蔭覆蓋（對應 \texttt{Th} 最近樹木高度影響），兩者共同決定行人所在位置之熱壓力高低。圖~\ref{fig:street_crosssection} 以側視剖面示意此一關係：同一街谷寬度 $W$、建物高度 $H$ 之幾何條件下，曝曬於陰影與樹蔭範圍外之行人位置可能承受 UTCI $> 38^\circ\text{C}$ 之強烈熱壓力，而位於樹蔭遮蔽下之行人位置則可能低於 $32^\circ\text{C}$；空氣節點沿垂直方向多高度取樣（圖右側藍點），使異質圖得以捕捉此一熱壓力隨高度與遮蔽狀態變化之空間梯度，而非僅以單一地面高度之純量值代表整條街道剖面之熱環境。
+表~\ref{tab:obj_features}、\ref{tab:air_features} 所定義之特徵向量彼此並非孤立的數字欄位，而是共同描述同一個都市街道剖面中的物理幾何關係：太陽仰角決定建物之陰影投射範圍（對應 \texttt{shadow} 旗標）與喬木冠層之樹蔭覆蓋（對應 \texttt{Th} 最近樹木高度影響），兩者共同決定行人所在位置之熱壓力高低。圖~\ref{fig:street_crosssection} 以側視剖面示意此一關係：同一街谷寬度 $W$、建物高度 $H$ 之幾何條件下，曝曬於陰影與樹蔭範圍外之行人位置可能承受 UTCI $> 38^\circ\text{C}$ 之強烈熱壓力，而位於樹蔭遮蔽下之行人位置則可能低於 $32^\circ\text{C}$；空氣節點統一佈設於固定行人評估高度（$z=1.5$m）之水平面上（圖中沿街谷剖面等間距排列之藍點），透過陰影旗標、天空視角因子與最近建物／樹木高度影響等特徵，編碼同一高度平面上曝曬程度之空間差異，使異質圖仍得以捕捉熱壓力隨遮蔽狀態變化之空間梯度，而非僅以單一地面高度之純量值代表整條街道剖面之熱環境。
 
 \begin{figure}[htbp]
     \centering
-    \includegraphics[width=0.92\textwidth]{../urban-thermal-gnn/04_training/figures/fig_street_crosssection.png}
-    \caption[都市街道剖面示意：太陽角度、建築陰影、喬木樹蔭與行人熱壓力]{都市街道剖面示意：太陽角度、建築陰影、喬木樹蔭與行人熱壓力之幾何關係。原創繪製，示意性呈現表~\ref{tab:obj_features}、\ref{tab:air_features}所定義特徵向量之物理對應關係，非特定場景之精確幾何。}
+    \includegraphics[width=0.92\textwidth]{../urban-thermal-gnn/04_training/figures/fig_street_crosssection.pdf}
+    \caption[都市街道剖面示意：太陽角度、建築陰影、喬木樹蔭與行人熱壓力]{都市街道剖面示意：太陽角度、建築陰影、喬木樹蔭與行人熱壓力之幾何關係。示意性呈現表~\ref{tab:obj_features}、\ref{tab:air_features}所定義特徵向量之物理對應關係，非特定場景之精確幾何。}
     \label{fig:street_crosssection}
 \end{figure}
 
@@ -407,7 +407,7 @@ OSM 離線區域擷取雖能支撐 300 場景規模之批次訓練資料建構�
     \end{tabularx}
 \end{table}
 
-其中 \texttt{semantic} 與 \texttt{contiguity} 為靜態邊，於資料載入階段一次建立並全程共用；\texttt{shadow}、\texttt{veg\_et}、\texttt{convective} 三者則隨太陽方位角、風向逐時步變化，於每個時步重新計算，構成動態邊集合 \texttt{dynamic\_edges[t]}——此三類動態邊之來源索引（哪一個建築造成該空氣節點陰影、哪一棵喬木覆蓋該空氣節點）由幾何後處理腳本重建取得：程序化主線資料集使用 \texttt{11\_build\_dynamic\_edge\_cache.py}，真實場景資料集（V5）則使用 \texttt{16\_build\_dynamic\_edge\_cache\_v5.py}（採真實逐場景太陽方位角與真實逐月中央氣象署風向），完整修正過程記錄於附錄~\ref{appx:dynamic_edges_fix}。圖~\ref{fig:graph_construction} 以真實資料集之場景 0（$N_{\text{obj}}=3$，$N_{\text{air}}=6{,}241$）具體呈現此一異質圖之節點分布、真實建立之 KNN 毗鄰邊局部結構，以及完整節點／邊型別綱要。
+其中 \texttt{semantic} 與 \texttt{contiguity} 為靜態邊，於資料載入階段一次建立並全程共用；\texttt{shadow}、\texttt{veg\_et}、\texttt{convective} 三者則隨太陽方位角、風向逐時步變化，於每個時步重新計算，構成動態邊集合 \texttt{dynamic\_edges[t]}，此三類動態邊之來源索引（哪一個建築造成該空氣節點陰影、哪一棵喬木覆蓋該空氣節點）由幾何後處理腳本重建取得：程序化主線資料集使用 \texttt{11\_build\_dynamic\_edge\_cache.py}，真實場景資料集（V5）則使用 \texttt{16\_build\_dynamic\_edge\_cache\_v5.py}（採真實逐場景太陽方位角與真實逐月中央氣象署風向），完整修正過程記錄於附錄~\ref{appx:dynamic_edges_fix}。圖~\ref{fig:graph_construction} 以真實資料集之場景 0（$N_{\text{obj}}=3$，$N_{\text{air}}=6{,}241$）具體呈現此一異質圖之節點分布、真實建立之 KNN 毗鄰邊局部結構，以及完整節點／邊型別綱要。
 
 \begin{figure}[htbp]
     \centering
@@ -418,7 +418,7 @@ OSM 離線區域擷取雖能支撐 300 場景規模之批次訓練資料建構�
 
 上圖 (a) 為建物節點（紅色量體）與空氣評估節點（依時均 UTCI 著色）之空間分布；(b) 為局部 $18\times18$ 公尺窗口內 KNN($k$=8) 毗鄰邊之真實連接結構，以及該範圍內建物節點向場外其他建物延伸之全連接語義邊；(c) 為異質圖節點／邊型別綱要，對應 9 維空氣節點特徵（含地表溫度）與五類關係型邊緣定義。
 
-圖~\ref{fig:graph_topology} 進一步以另一真實場景（場景 10）之全域視角，呈現 \texttt{semantic} 邊如何在場域內所有建物節點間建立全連接拓樸——不同於圖~\ref{fig:graph_construction}(b) 僅呈現單一建物之局部窗口，此處可清楚看見 $N_{\text{obj}}=4$ 個建物節點兩兩相連之完整語義邊網絡，與其下方 $6{,}241$ 個空氣節點所構成之密集 KNN 毗鄰網格形成尺度對比。圖中另以綠色圓標示場景內之喬木冠層位置作為空間對照，惟依第~\ref{subsec:nodes}節之節點定義，喬木高度僅作為空氣節點特徵（樹木高度正規化）之來源，本身不構成獨立圖節點，故未參與語義邊之連接。
+圖~\ref{fig:graph_topology} 進一步以另一真實場景（場景 10）之全域視角，呈現 \texttt{semantic} 邊如何在場域內所有建物節點間建立全連接拓樸，不同於圖~\ref{fig:graph_construction}(b) 僅呈現單一建物之局部窗口，此處可清楚看見 $N_{\text{obj}}=4$ 個建物節點兩兩相連之完整語義邊網絡，與其下方 $6{,}241$ 個空氣節點所構成之密集 KNN 毗鄰網格形成尺度對比。圖中另以綠色圓標示場景內之喬木冠層位置作為空間對照，惟依第~\ref{subsec:nodes}節之節點定義，喬木高度僅作為空氣節點特徵（樹木高度正規化）之來源，本身不構成獨立圖節點，故未參與語義邊之連接。
 
 \begin{figure}[htbp]
     \centering
@@ -484,7 +484,7 @@ PI-ST-GNN 模型由以下五個主要子模組組成，依前向傳播順序排�
 
 上圖左側輸入包含建物幾何特徵（7 維）與多時步空氣節點氣象特徵（9 維 $\times$ 11 步），中部為 RGCN 空間建模與 LSTM 時序融合，右側輸出全場域 UTCI 熱壓力場（11 時段），並以物理資訊損失函數進行約束訓練。
 
-上述五個子模組彼此之銜接關係，以及第~\ref{sec:graph_construction}節之異質圖建構如何作為此模型之前置輸入，完整呈現於圖~\ref{fig:overview_pistgnn}。此圖並將第~\ref{subsec:lstm}節所述「LSTM 初始隱藏狀態由 RGCN 輸出投影得出、而非零向量初始化」之時序展開細節，以下方獨立面板逐時步具體標示——每個時步 $t$ 之異質圖先經 RGCN 完成當時步之空間訊息擴散，其輸出再與前一時步之 LSTM 隱藏狀態 $h_{t-1}$ 共同送入 LSTM 單元更新 $h_t$，如此逐時步展開直至 $t=10$（對應 18:00），最終輸出張量 $(N_{\text{air}}, T{=}11, 256)$ 送入輸出 MLP 完成多時步解碼。此一「空間擴散在前、時序遞迴在後」之逐時步交替結構，是 PI-ST-GNN 得以同時捕捉建物陰影瞬時空間效應與都市熱慣性累積效應兩種不同時間尺度物理機制的架構關鍵。
+上述五個子模組彼此之銜接關係，以及第~\ref{sec:graph_construction}節之異質圖建構如何作為此模型之前置輸入，完整呈現於圖~\ref{fig:overview_pistgnn}。此圖並將第~\ref{subsec:lstm}節所述「LSTM 初始隱藏狀態由 RGCN 輸出投影得出、而非零向量初始化」之時序展開細節，以下方獨立面板逐時步具體標示，每個時步 $t$ 之異質圖先經 RGCN 完成當時步之空間訊息擴散，其輸出再與前一時步之 LSTM 隱藏狀態 $h_{t-1}$ 共同送入 LSTM 單元更新 $h_t$，如此逐時步展開直至 $t=10$（對應 18:00），最終輸出張量 $(N_{\text{air}}, T{=}11, 256)$ 送入輸出 MLP 完成多時步解碼。此一「空間擴散在前、時序遞迴在後」之逐時步交替結構，是 PI-ST-GNN 得以同時捕捉建物陰影瞬時空間效應與都市熱慣性累積效應兩種不同時間尺度物理機制的架構關鍵。
 
 \begin{figure}[htbp]
     \centering
@@ -545,7 +545,7 @@ LSTM 之初始隱藏狀態由 $t=0$ 時刻的 RGCN 輸出投影得出而非零�
 \section{物理引導損失函數}
 \label{sec:physics_loss}
 
-純資料驅動之損失函數僅要求預測值逼近模擬標籤，並不保證預測結果服從基本熱力學原則——模型仍可能在資料稀疏區域輸出陰影節點溫度高於日照節點的物理不可能結果。本研究因此於資料損失之外，引入三項\textbf{物理資訊損失函數}（Physics-Informed Loss）作為訓練過程中的軟約束監督機制 \citep{shan2025physics}，總損失函數定義為：
+純資料驅動之損失函數僅要求預測值逼近模擬標籤，並不保證預測結果服從基本熱力學原則，模型仍可能在資料稀疏區域輸出陰影節點溫度高於日照節點的物理不可能結果。本研究因此於資料損失之外，引入三項\textbf{物理資訊損失函數}（Physics-Informed Loss）作為訓練過程中的軟約束監督機制 \citep{shan2025physics}，總損失函數定義為：
 
 \begin{equation}
     \mathcal{L}_{\text{total}} = \mathcal{L}_{\text{data}} + \alpha_1 \mathcal{L}_{\text{rad}} + \alpha_2 \mathcal{L}_{\text{temp}} + \alpha_3 \mathcal{L}_{\text{wind}}
@@ -575,13 +575,13 @@ LSTM 之初始隱藏狀態由 $t=0$ 時刻的 RGCN 輸出投影得出而非零�
     \label{eq:lrad}
 \end{equation}
 
-其中 $\bar{u}_{\text{shade}}$、$\bar{u}_{\text{sun}}$ 分別為當前時步場域陰影節點與日照節點之預測均值，最小間隔 $m_{\text{rad}} = 0.5$（對應正規化 UTCI 空間中約半個標準差）；式~\eqref{eq:lrad}於每個滿足 $\theta_{\text{sol}}>10^\circ$ 之時步各計算一次，訓練時取其對有效時步之平均。此設計要求日照節點至少比陰影節點高出 $m_{\text{rad}}$，而非僅禁止陰影反超日照——理由是完全日照與完全遮蔭之間應存在物理上有意義的溫差，僅約束「不反轉」仍可能容許模型學習出兩者幾乎相等的退化解。
+其中 $\bar{u}_{\text{shade}}$、$\bar{u}_{\text{sun}}$ 分別為當前時步場域陰影節點與日照節點之預測均值，最小間隔 $m_{\text{rad}} = 0.5$（對應正規化 UTCI 空間中約半個標準差）；式~\eqref{eq:lrad}於每個滿足 $\theta_{\text{sol}}>10^\circ$ 之時步各計算一次，訓練時取其對有效時步之平均。此設計要求日照節點至少比陰影節點高出 $m_{\text{rad}}$，而非僅禁止陰影反超日照，理由是完全日照與完全遮蔭之間應存在物理上有意義的溫差，僅約束「不反轉」仍可能容許模型學習出兩者幾乎相等的退化解。
 
 
 \subsection{都市熱慣性時序平滑約束（$\mathcal{L}_{\text{temp}}$）}
 \label{subsec:temporal_penalty}
 
-都市物質（混凝土、瀝青鋪面）具有顯著的熱儲存效應，使 UTCI 在相鄰時步間的變化率受到自然物理限制——熱壓力不應在一小時內劇烈跳躍。本研究將允許之最大 UTCI 變化率設定為 $5^\circ\text{C/hr}$（正規化空間中 $\delta_{\text{temp}} = 0.625$，其換算依據見附錄~\ref{appx:physics_loss_derivation}）：
+都市物質（混凝土、瀝青鋪面）具有顯著的熱儲存效應，使 UTCI 在相鄰時步間的變化率受到自然物理限制，熱壓力不應在一小時內劇烈跳躍。本研究將允許之最大 UTCI 變化率設定為 $5^\circ\text{C/hr}$（正規化空間中 $\delta_{\text{temp}} = 0.625$，其換算依據見附錄~\ref{appx:physics_loss_derivation}）：
 
 \begin{equation}
     \mathcal{L}_{\text{temp}} = \text{mean}_{i,t}\!\left[ \text{ReLU}\!\left( \left| \hat{u}_{i,t+1} - \hat{u}_{i,t} \right| - \delta_{\text{temp}} \right) \right]
@@ -602,10 +602,10 @@ LSTM 之初始隱藏狀態由 $t=0$ 時刻的 RGCN 輸出投影得出而非零�
     \label{eq:lwind}
 \end{equation}
 
-其中 $\mu_{\hat{u}}$、$\sigma_{\hat{u}}$ 分別為當前時步全場域預測 UTCI（所有節點，非僅 $\mathcal{B}_{\text{tall}}$）之均值與標準差，懲罰同樣採線性鉸鏈形式。閾值 $\mu_{\hat{u}} + 1.5\sigma_{\hat{u}}$ 之選定依循統計離群偵測之常見慣例——在常態分布假設下，超出均值 $1.5$ 個標準差約對應最熱的 6.7\% 尾端節點，將「熱死角」操作型定義為場域中溫度顯著偏離常態分布中心之高層建築鄰近節點。此約束強制模型學習高層建築背風側之熱累積模式，使設計師能可視化熱死角位置，進而最佳化建築間距與通風廊道配置。
+其中 $\mu_{\hat{u}}$、$\sigma_{\hat{u}}$ 分別為當前時步全場域預測 UTCI（所有節點，非僅 $\mathcal{B}_{\text{tall}}$）之均值與標準差，懲罰同樣採線性鉸鏈形式。閾值 $\mu_{\hat{u}} + 1.5\sigma_{\hat{u}}$ 之選定依循統計離群偵測之常見慣例，在常態分布假設下，超出均值 $1.5$ 個標準差約對應最熱的 6.7\% 尾端節點，將「熱死角」操作型定義為場域中溫度顯著偏離常態分布中心之高層建築鄰近節點。此約束強制模型學習高層建築背風側之熱累積模式，使設計師能可視化熱死角位置，進而最佳化建築間距與通風廊道配置。
 
 
-\section{模組五：Grasshopper 介面整合與多目標最佳化——熱舒適人行動線設計}
+\section{模組五：Grasshopper 介面整合與多目標最佳化，熱舒適人行動線設計}
 \label{sec:nsga2}
 
 \subsection{從最短路徑到熱舒適動線評估}
@@ -629,7 +629,7 @@ LSTM 之初始隱藏狀態由 $t=0$ 時刻的 RGCN 輸出投影得出而非零�
 
 系統採用\textbf{非同步用戶端-伺服器架構}，讓建築師能在熟悉的設計環境中獲得 AI 的即時反饋：在 Grasshopper 中開發之專用套件（\texttt{UTCIPredictor}、\texttt{UTCIOptimizer}）負責將 Rhino 3D 幾何物件序列化為異質圖相容張量；後端透過 IETF RFC 6455 \textbf{WebSocket} 通訊協定 \citep{rfc6455} 與 FastAPI 通訊，載入預先訓練完成的 PI-ST-GNN 模型權重回傳預測結果與最佳化進度；設計師於 Rhino 中移動建築時，系統更新場地 1.0m 間距之高解析度熱舒適度網格，使原本須另行呼叫模擬引擎之熱舒適評估得以整合入設計操作流程 \citep{sadeghipour2013ladybug}。
 
-圖~\ref{fig:gh_websocket} 以時序圖具體呈現此一通訊架構之兩種訊息流：(a) 單次幾何更新之同步請求-回應循環，直接對應每次推論之低延遲特性；(b) NSGA-II 最佳化工作之非阻塞式執行——最佳化迴圈於獨立執行緒（\texttt{ThreadPoolExecutor}）中運行，避免長時間運算阻塞 WebSocket 事件迴圈，並透過 \texttt{asyncio.Queue} 將逐代進度（世代數、當前最佳解、可行解數量）以非同步訊息即時串流回 Grasshopper 前端，使建築師無需等待完整最佳化流程結束即可觀察收斂趨勢。
+圖~\ref{fig:gh_websocket} 以時序圖具體呈現此一通訊架構之兩種訊息流：(a) 單次幾何更新之同步請求-回應循環，直接對應每次推論之低延遲特性；(b) NSGA-II 最佳化工作之非阻塞式執行，最佳化迴圈於獨立執行緒（\texttt{ThreadPoolExecutor}）中運行，避免長時間運算阻塞 WebSocket 事件迴圈，並透過 \texttt{asyncio.Queue} 將逐代進度（世代數、當前最佳解、可行解數量）以非同步訊息即時串流回 Grasshopper 前端，使建築師無需等待完整最佳化流程結束即可觀察收斂趨勢。
 
 \begin{figure}[htbp]
     \centering
@@ -656,7 +656,7 @@ LSTM 之初始隱藏狀態由 $t=0$ 時刻的 RGCN 輸出投影得出而非零�
 
 法規合規性透過 5 維違規向量（FAR、BCR、法定縮退、場地容納性、建築碰撞）加以監控，採「可行性優先」選擇啟發式：符合規範之可行解絕對優先於違規解排序。最終輸出之帕累托前緣代表一組最優設計集，讓建築師在整體熱舒適性能、人行動線品質與綠化率之間進行數據驅動的決策。
 
-本研究之最佳化引擎（\texttt{07\_optimization/nsga2\_engine.py}）已完整實作 $f_1$（全域 UTCI）與 $f_3$（綠化率）兩項目標之適應度函數，並以此二維目標空間驗證第~\ref{sec:pareto_analysis}節之收斂表現；$f_2$（人行動線熱暴露）之數學定義與推導已於式~\eqref{eq:walkway_exposure}及附錄~\ref{appx:walkway_derivation}完整給出，其整合入適應度評估器（\texttt{FitnessEvaluator}）之工程實作——即將染色體所定義之人行動線網絡幾何與 GNN 預測場逐段取樣、回傳第三項目標值——列為第~\ref{sec:future_work}節之近期後續工作，目前尚未併入單次最佳化執行流程，特此說明，避免與第~\ref{sec:pareto_analysis}節實際呈現之收斂結果所涵蓋目標數產生混淆。
+本研究之最佳化引擎（\texttt{07\_optimization/nsga2\_engine.py}）已完整實作 $f_1$（全域 UTCI）與 $f_3$（綠化率）兩項目標之適應度函數，並以此二維目標空間驗證第~\ref{sec:pareto_analysis}節之收斂表現；$f_2$（人行動線熱暴露）之數學定義與推導已於式~\eqref{eq:walkway_exposure}及附錄~\ref{appx:walkway_derivation}完整給出，其整合入適應度評估器（\texttt{FitnessEvaluator}）之工程實作，即將染色體所定義之人行動線網絡幾何與 GNN 預測場逐段取樣、回傳第三項目標值，列為第~\ref{sec:future_work}節之近期後續工作，目前尚未併入單次最佳化執行流程，特此說明，避免與第~\ref{sec:pareto_analysis}節實際呈現之收斂結果所涵蓋目標數產生混淆。
 
 
 \subsection{與 Wallacei 都市型態最佳化案例之比較}

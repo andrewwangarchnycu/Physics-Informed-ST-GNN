@@ -38,16 +38,22 @@ VALID_MATERIALS = set(MATERIAL_COLORS.keys())
 # ────────────────────────────────────────────────────────────────
 
 def _curve_to_pts(crv) -> list:
-    """Extract [[x, y], ...] from a Curve (prefers polyline vertices)."""
+    """Extract [[x, y], ...] from a Curve (prefers polyline vertices).
+
+    Bug fix: Curve.DivideByCount returns curve *parameters* (t-values),
+    not Point3d — reading .X/.Y straight off them crashed the moment a
+    zone curve wasn't already a polyline with >=3 vertices."""
     if crv is None:
         return []
     ok, pl = crv.TryGetPolyline()
     if ok and pl and pl.Count >= 3:
         return [[round(float(pl[i].X), 3), round(float(pl[i].Y), 3)]
                 for i in range(pl.Count)]
-    pts = crv.DivideByCount(40, True)
-    return [[round(float(p.X), 3), round(float(p.Y), 3)]
-            for p in pts] if pts else []
+    params = crv.DivideByCount(40, True)
+    if not params:
+        return []
+    return [[round(float(crv.PointAt(t).X), 3), round(float(crv.PointAt(t).Y), 3)]
+            for t in params]
 
 
 def _zone_mesh(crv, rgb: tuple):

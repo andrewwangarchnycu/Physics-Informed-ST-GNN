@@ -35,6 +35,8 @@ pythermalcomfort>=2.8
 fastapi==0.122.0
 uvicorn==0.38.0
 requests==2.34.2
+python-multipart>=0.0.9   # FastAPI UploadFile (needed by the .3dm import endpoint)
+rhino3dm==8.17.0           # .3dm import/export (06_deployment/rhino3dm_io.py) — no Rhino install needed
 
 # ---- optional: hyperparameter search (04_training/optuna_search.py only) ----
 optuna>=3.6

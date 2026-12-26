@@ -35,7 +35,7 @@ except ImportError:
 
 from dataset import UTCIGraphDataset
 from urbangraph import UrbanGraph, build_model
-from shared import EPWData, solar_position
+from shared import EPWData, solar_position, apply_wind_override
 from live_loss_plot import LiveLossPlotter
 
 
@@ -43,13 +43,21 @@ from live_loss_plot import LiveLossPlotter
 # 1. Global Environment & Time Feature Construction
 # ════════════════════════════════════════════════════════════════
 def build_env_time_seq(epw: EPWData, sim_hours: list,
-                        month: int = 7) -> tuple[torch.Tensor, torch.Tensor]:
+                        month: int = 7,
+                        wind_speed_override: float | None = None,
+                        wind_dir_override: float | None = None
+                        ) -> tuple[torch.Tensor, torch.Tensor]:
     """
     Build global climate sequence (env_seq) and time feature sequence (time_seq).
     env_seq  : (T, 7) [Ta, RH, WS, WDsin, WDcos, GHI, SolAlt]
     time_seq : (T, 2) [sin_hour, cos_hour]
+
+    wind_speed_override / wind_dir_override: optional "what-if" wind knob
+    (see shared.apply_wind_override) — Ta/RH/GHI stay the real EPW day's
+    values, only wind is substituted.
     """
     typical  = epw.get_typical_day(month=month, stat="hottest")
+    typical  = apply_wind_override(typical, wind_speed_override, wind_dir_override)
     clim_map = {h.hour: h for h in typical}
     T        = len(sim_hours)
 

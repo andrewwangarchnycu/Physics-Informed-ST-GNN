@@ -265,7 +265,7 @@ class NSGA2Optimizer:
 
             # ── [REMOVED_ZH:4] ──────────────────────────────────────
             if progress_callback is not None:
-                n_obj_run     = F.shape[1]
+                path_objs     = self.evaluator.path_objectives
                 feasible_mask = CV.sum(axis=1) < 1e-6
                 n_feasible    = int(feasible_mask.sum())
                 best_utci     = float(F[feasible_mask, 0].min()) \
@@ -276,6 +276,13 @@ class NSGA2Optimizer:
 
                 elapsed = time.perf_counter() - t0
                 pareto  = self._extract_pareto(pop, F, CV)
+                # Lightweight per-generation Pareto front (objective values only,
+                # no decoded geometry) so a client can live-plot the front without
+                # waiting for the final result. Capped to keep messages small.
+                pareto_front = [
+                    [p["mean_utci"], *(p[name] for name in path_objs), p["green_ratio"]]
+                    for p in pareto[:60]
+                ]
                 info = {
                     "generation":   gen,
                     "n_gen":        self.n_gen,
@@ -284,12 +291,17 @@ class NSGA2Optimizer:
                     "best_green":   round(best_green, 4),
                     "elapsed_s":    round(elapsed, 2),
                     "pareto_count": len(pareto),
+                    "pareto_front": pareto_front,
                 }
-                if n_obj_run == 3:
-                    # middle objective = walkway_exposure (minimize, not negated)
-                    best_walk = float(F[feasible_mask, 1].min()) \
-                                if n_feasible > 0 else float("nan")
-                    info["best_walkway_exposure"] = round(best_walk, 4)
+                # each active path objective (minimize, not negated) — index
+                # 1+i in F, between mean_utci (0) and -green_ratio (-1)
+                for i, name in enumerate(path_objs):
+                    best_val = float(F[feasible_mask, 1 + i].min()) \
+                               if n_feasible > 0 else float("nan")
+                    info[f"best_{name}"] = round(best_val, 4)
+                if "phi_penalty" in path_objs:
+                    # back-compat alias for existing callers/plots
+                    info["best_walkway_exposure"] = info["best_phi_penalty"]
                 progress_callback(info)
 
         # ── [REMOVED_ZH:4] ──────────────────────────────────────────
@@ -356,8 +368,12 @@ class NSGA2Optimizer:
                 "bcr":          round(check["bcr_actual"],  3),
                 "violation":    round(cv_sum, 4),
             }
-            if F.shape[1] == 3:
-                row["walkway_exposure"] = round(float(F[gi, 1]), 4)
+            # active path objectives sit between mean_utci (0) and
+            # -green_ratio (-1), in the same order as evaluator.path_objectives
+            for i, name in enumerate(self.evaluator.path_objectives):
+                row[name] = round(float(F[gi, 1 + i]), 4)
+            if "phi_penalty" in self.evaluator.path_objectives:
+                row["walkway_exposure"] = row["phi_penalty"]  # back-compat alias
             results.append(row)
 
         # [REMOVED_ZH:1] UTCI [REMOVED_ZH:4] Pareto [REMOVED_ZH:2]

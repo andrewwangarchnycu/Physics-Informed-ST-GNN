@@ -10,6 +10,15 @@ House style: matches fig_overview_pistgnn_white.png -- white background,
 white component boxes with black borders, black arrows, bold bilingual
 labels; colour reserved for small stage-reference tags only.
 
+Layout note: text inside the boxes was doubled in font size on user
+request. A fixed-width horizontal 3-column layout has no room to grow
+that much (LaTeX \\includegraphics width is capped at the page width), so
+the diagram was redesigned as a vertical flow (inputs on top -> core ->
+output at bottom, physics loss as a side constraint on core) to give each
+box the full canvas width instead of splitting it three ways. Figure
+height grows accordingly -- that's free real estate on the page, unlike
+width.
+
 Produces:
   figures/fig_arch_clean.png/pdf
 """
@@ -27,35 +36,35 @@ FIG_DIR = _SCRIPT_DIR / "figures"
 FIG_DIR.mkdir(parents=True, exist_ok=True)
 apply_rcparams(9.6)
 
-fig, ax = plt.subplots(figsize=(11, 5.4))
+fig, ax = plt.subplots(figsize=(11, 7.6))
 ax.set_xlim(0, 11)
-ax.set_ylim(0, 6.0)
+ax.set_ylim(2.2, 10.6)
 ax.axis("off")
 
-# --- inputs ---
-box(ax, 0.3, 3.35, 2.7, 1.3, "物件節點\nObject Nodes\n$(N_{\\mathrm{obj}}, 7)$", 9.3)
-box(ax, 0.3, 1.25, 2.7, 1.3, "空氣節點\nAir Nodes\n$(N_{\\mathrm{air}}, T{=}11, 9)$", 9.3)
+# --- inputs (row 1, full canvas width split two ways) ---
+box(ax, 0.3, 8.05, 5.0, 1.9, "物件節點\nObject Nodes\n$(N_{\\mathrm{obj}}, 7)$", 18.6)
+box(ax, 5.7, 8.05, 5.0, 1.9, "空氣節點\nAir Nodes\n$(N_{\\mathrm{air}}, T{=}11, 9)$", 18.6)
 
-# --- core ---
-box(ax, 4.05, 2.3, 3.0, 1.3, "RGCN 空間建模\n+\nLSTM 時序融合", 9.3)
+# --- core (row 2, centred-left; physics box sits to its right) ---
+box(ax, 2.0, 5.35, 4.6, 1.9, "RGCN 空間建模\n+\nLSTM 時序融合", 18.6)
 
-# --- output ---
-box(ax, 8.0, 2.3, 2.7, 1.3, "UTCI 熱壓力場\n$(N_{\\mathrm{air}}, T{=}11)$", 9.3)
+# --- physics loss annotation (row 2, to the right of core, feeds left into it) ---
+box(ax, 7.2, 5.35, 3.5, 1.9, "物理引導損失函數\n$\\mathcal{L}_{\\mathrm{rad}}, \\mathcal{L}_{\\mathrm{temp}}, \\mathcal{L}_{\\mathrm{wind}}$", 17.6)
 
-arrow(ax, (3.0, 4.0), (4.05, 3.25))
-arrow(ax, (3.0, 1.9), (4.05, 2.7))
-arrow(ax, (7.05, 2.95), (8.0, 2.95))
+arrow(ax, (2.8, 8.05), (3.5, 7.25))
+arrow(ax, (8.2, 8.05), (5.9, 7.25))
+arrow(ax, (7.2, 6.3), (6.6, 6.3))
 
-# --- physics loss annotation ---
-box(ax, 4.05, 0.3, 3.0, 1.15, "物理引導損失函數\n$\\mathcal{L}_{\\mathrm{rad}}, \\mathcal{L}_{\\mathrm{temp}}, \\mathcal{L}_{\\mathrm{wind}}$", 8.8)
-arrow(ax, (5.55, 1.45), (5.55, 2.3))
+# --- output (row 3, below core, fed straight down from it) ---
+box(ax, 2.0, 2.55, 4.6, 1.9, "UTCI 熱壓力場\n$(N_{\\mathrm{air}}, T{=}11)$", 18.6)
+arrow(ax, (4.3, 5.35), (4.3, 4.45))
 
-tag(ax, 0.75, 4.85, "輸入", ACCENTS[2])
-tag(ax, 4.5, 3.8, "核心", ACCENTS[3])
-tag(ax, 8.45, 3.8, "輸出", ACCENTS[1])
-tag(ax, 4.5, 1.65, "物理約束", ACCENTS[0])
+tag(ax, 0.95, 9.65, "輸入", ACCENTS[2], fontsize=15)
+tag(ax, 2.6, 6.95, "核心", ACCENTS[3], fontsize=15)
+tag(ax, 7.5, 6.95, "物理約束", ACCENTS[0], fontsize=15)
+tag(ax, 2.6, 4.15, "輸出", ACCENTS[1], fontsize=15)
 
-ax.text(5.55, 5.55, "PI-ST-GNN 整合運算框架示意圖", ha="center", fontsize=13, fontweight="bold", color="#000000")
+ax.text(5.5, 10.2, "PI-ST-GNN 整合運算框架示意圖", ha="center", fontsize=17, fontweight="bold", color="#000000")
 
 fig.tight_layout()
 
