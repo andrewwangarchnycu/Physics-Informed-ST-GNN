@@ -29,7 +29,7 @@
 [REMOVED_ZH:2]compute（[REMOVED_ZH:3]，[REMOVED_ZH:2] EnergyPlus [REMOVED_ZH:2]）：
   SVF       : [REMOVED_ZH:10]
   in_shadow : [REMOVED_ZH:8]
-  MRT       : Tmrt ≈ Ta + f_solar(SVF, shadow, GHI) + f_IR
+  MRT       : radiation balance with directional building and tree shade (shared/mrt_physics.py)
   ta/rh/va  : [REMOVED_ZH:4] EPW [REMOVED_ZH:3] + [REMOVED_ZH:8]
 """
 from __future__ import annotations
@@ -42,6 +42,8 @@ _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent))
 sys.path.insert(0, str(_HERE.parent / "02_graph_construction"))
 sys.path.insert(0, str(_HERE.parent / "04_training"))
+
+from shared import mrt_physics
 
 try:
     import shapely
@@ -337,6 +339,20 @@ def compute_nearest_tree_height(sensor_pts:    np.ndarray,
     return th
 
 
+def compute_overhead_tree_height(sensor_pts: np.ndarray, trees: list,
+                                 canopy_loader=None) -> np.ndarray:
+    """Height of the tallest canopy directly above each point, 0 in the open (as in training)."""
+    th = np.zeros(len(sensor_pts), dtype=np.float32)
+    pts = np.asarray(sensor_pts, dtype=np.float64)
+    for t in trees:
+        x, y = (t["x"], t["y"]) if "x" in t else t["pos"][:2]
+        h = float(t.get("height", 5.0)); r = float(t.get("radius", h * 0.4))
+        th[(np.hypot(pts[:, 0] - x, pts[:, 1] - y) <= r) & (th < h)] = h
+    if canopy_loader is not None and getattr(canopy_loader, "available", False):
+        th = np.maximum(th, canopy_loader.sample_local_points([(float(a), float(b)) for a, b in pts]))
+    return th
+
+
 def compute_street_canyon_factor(sensor_pts: np.ndarray,
                                   roads:      list,
                                   buildings:  list,
@@ -520,21 +536,14 @@ def estimate_mrt(ta_vals: np.ndarray,
                   in_shadow: np.ndarray,
                   sol_alt_deg: float) -> np.ndarray:
     """
-    [REMOVED_ZH:8] (MRT) [REMOVED_ZH:2]。
-    Tmrt ≈ Ta + ΔT_direct + ΔT_diffuse
-
-    MRT [REMOVED_ZH:7]，[REMOVED_ZH:6]。
+    Superseded by shared/mrt_physics.py; the tool no longer calls it. Kept because the
+    archived comparison in 04_training/fair_test and 08_showcase was run with it.
+    It has no tree shade and no long-wave term, and reads about 13 degC low.
     """
     sol_alt = math.radians(max(sol_alt_deg, 5.0))
-    # [REMOVED_ZH:4]
-    I_direct   = ghi * math.sin(sol_alt) * (1.0 - in_shadow)
-    # [REMOVED_ZH:6]（and SVF [REMOVED_ZH:3]）
-    I_diffuse  = ghi * 0.15 * svf
-    # [REMOVED_ZH:6]
-    I_reflect  = ghi * 0.10 * (1 - svf)
-
-    delta_mrt  = (I_direct + I_diffuse + I_reflect) / 100.0  # ~°C
-    return (ta_vals + delta_mrt).astype(np.float32)
+    direct  = ghi * math.sin(sol_alt) * (1.0 - in_shadow)
+    delta   = (direct + ghi * 0.15 * svf + ghi * 0.10 * (1 - svf)) / 100.0
+    return (ta_vals + delta).astype(np.float32)
 
 
 # ════════════════════════════════════════════════════════════════
@@ -575,10 +584,19 @@ class GNNInputBuilder:
     def _build_clim_map(self, month: int,
                          wind_speed_override: float | None = None,
                          wind_dir_override: float | None = None) -> dict:
-        from shared import apply_wind_override
-        typical = self.epw_data.get_typical_day(month=month, stat="hottest")
+        # Design-day weather of the training simulations (CWB means + EPW sun), not the
+        # hottest EPW day, whose 7-9 m/s wind lies far outside the training range.
+        from shared import apply_wind_override, load_design_day
+        typical = load_design_day(month)
         typical = apply_wind_override(typical, wind_speed_override, wind_dir_override)
         return {h.hour: h for h in typical}
+
+    def _sun(self, clim) -> tuple:
+        """(altitude, azimuth) at the middle of the weather hour, as in the simulations.
+        solar_position() takes the end of the hour, hence the + 1."""
+        from shared import solar_position
+        return solar_position(self.epw_data.latitude, self.epw_data.longitude,
+                              self.epw_data.timezone, clim.month, clim.day or 15, clim.hour + 1)
 
     def build(self, payload: dict) -> dict | None:
         site_pts       = payload["site_boundary"]
@@ -707,15 +725,18 @@ class GNNInputBuilder:
         if covered_mask is None:
             covered_mask = np.zeros(N, dtype=bool)
 
-        # static[REMOVED_ZH:4]（[REMOVED_ZH:6]）
-        svf = compute_svf(sensor_pts, buildings)
-        # arcade / path-canopy: permanent roof ~ near-zero sky view, same as
-        # a fully enclosed space (see compute_covered_mask)
-        svf = np.where(covered_mask, np.minimum(svf, 0.15), svf).astype(np.float32)
+        # Sky / canopy / wall shares of the upper hemisphere, ray-cast per point.
+        views = mrt_physics.view_factors(sensor_pts, buildings, trees)
+        # arcade / path-canopy: a solid roof hides the sky (see compute_covered_mask)
+        sky, canopy, wall = views
+        roof_sky    = np.where(covered_mask, np.minimum(sky, 0.15), sky)
+        roof_canopy = np.where(covered_mask, 0.0, canopy)
+        views = (roof_sky, roof_canopy, 1.0 - roof_sky - roof_canopy)
+        svf = roof_sky.astype(np.float32)
         bh  = compute_nearest_building_height(sensor_pts, buildings)
-        # v3: use canopy raster for tree heights when available
-        th  = compute_nearest_tree_height(sensor_pts, trees,
-                                          canopy_loader=self.canopy_loader)
+        # As in the training data: the height of the canopy directly overhead, else 0
+        th  = compute_overhead_tree_height(sensor_pts, trees,
+                                           canopy_loader=self.canopy_loader)
         bh_n = (bh / 50.0).astype(np.float32)
         th_n = (th / 12.0).astype(np.float32)
 
@@ -747,34 +768,27 @@ class GNNInputBuilder:
             if clim is None:
                 continue
 
-            # [REMOVED_ZH:4]（[REMOVED_ZH:1] shared.solar_position）
-            try:
-                from shared import solar_position
-                sol_alt, sol_az = solar_position(
-                    self.epw_data.latitude,
-                    self.epw_data.longitude,
-                    self.epw_data.timezone,
-                    clim.month, clim.day if clim.day else 15, hr)
-            except Exception:
-                sol_alt = max(0.0, 90.0 - abs(hr - 12) * 15)
-                sol_az  = 180.0
+            sol_alt, sol_az = self._sun(clim)
 
-            # Shadow（[REMOVED_ZH:2]） + permanent arcade/canopy cover (forced)
-            in_shadow = compute_in_shadow(sensor_pts, buildings,
-                                          sol_alt, sol_az)
-            in_shadow = np.maximum(in_shadow, covered_mask.astype(np.float32))
-
-            # [REMOVED_ZH:3]
             ta  = np.full(N, clim.ta,         dtype=np.float32)
             rh  = np.full(N, clim.rh,         dtype=np.float32)
-            va  = np.full(N, clim.wind_speed,  dtype=np.float32)
             ghi = float(clim.ghi)
 
-            # Wind speed: SVF shielding + street canyon reduction (v3)
-            va *= (0.5 + 0.5 * svf) * canyon_wind_factor
+            # The training simulations use one wind speed for the whole site
+            # (canyon_wind_factor is 1 unless dim_air >= 10).
+            va = (clim.wind_speed * canyon_wind_factor).astype(np.float32)
 
-            # MRT [REMOVED_ZH:2]
-            mrt = estimate_mrt(ta, ghi, svf, in_shadow, sol_alt)
+            # Physical MRT: directional building + tree shade, see shared/mrt_physics.py
+            clear, through = mrt_physics.sun_exposure(
+                sensor_pts, buildings, trees, sol_alt, sol_az)
+            clear = clear & ~covered_mask
+            mrt, mrt_sw = mrt_physics.mrt(
+                ta, rh, float(clim.dni), float(clim.dhi), sol_alt, views, clear, through,
+                horizontal_ir=float(clim.horizontal_ir))
+            mrt = mrt.astype(np.float32)
+            # Same definition as the training data (14_run_lbt_recipe_v5.py):
+            # shaded = short wave adds less than 3 degC to MRT
+            in_shadow = (mrt_sw < 3.0).astype(np.float32)
 
             # [REMOVED_ZH:3]
             ta_n  = _norm(ta,  ns, "ta")
@@ -886,15 +900,7 @@ class GNNInputBuilder:
                 out.append(edges_t)
                 continue
 
-            try:
-                from shared import solar_position
-                sol_alt, sol_az = solar_position(
-                    self.epw_data.latitude, self.epw_data.longitude,
-                    self.epw_data.timezone,
-                    clim.month, clim.day if clim.day else 15, hr)
-            except Exception:
-                sol_alt = max(0.0, 90.0 - abs(hr - 12) * 15)
-                sol_az  = 180.0
+            sol_alt, sol_az = self._sun(clim)
 
             # shadow: building object -> shadowed air node
             shadow_src = shadow_src_for_hour(sensor_pts, buildings, sol_alt, sol_az)
@@ -915,7 +921,8 @@ class GNNInputBuilder:
             # (dst is downwind of src), same test as dataset.py training path
             if knn_raw.shape[1] > 0:
                 wd = math.radians(float(clim.wind_dir))
-                downwind = np.array([math.sin(wd), math.cos(wd)])
+                # wind_dir is where the wind comes FROM (CWB/EPW), so air moves the opposite way
+                downwind = -np.array([math.sin(wd), math.cos(wd)])
                 src_local, dst_local = knn_raw[0], knn_raw[1]
                 vec  = sensor_pts[dst_local] - sensor_pts[src_local]
                 keep = (vec @ downwind) > 0

@@ -102,8 +102,9 @@ def _shelter_coeff(pt: Point, buildings: List[Dict],
     [REMOVED_ZH:11] 8/14/20m [REMOVED_ZH:7]，[REMOVED_ZH:2] 3 [REMOVED_ZH:3]。
     """
     rad = math.radians(wind_dir)
-    dx  = -math.sin(rad)
-    dy  = -math.cos(rad)
+    # upwind of the point: wind_dir is where the wind comes FROM
+    dx  = math.sin(rad)
+    dy  = math.cos(rad)
     blocked = 0.0
     for b in buildings:
         for dist in (8.0, 14.0, 20.0):

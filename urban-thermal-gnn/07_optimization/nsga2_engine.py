@@ -271,7 +271,7 @@ class NSGA2Optimizer:
                 best_utci     = float(F[feasible_mask, 0].min()) \
                                 if n_feasible > 0 else float("nan")
                 # green ratio is always the last objective (-green_ratio)
-                best_green    = float(-F[feasible_mask, -1].max()) \
+                best_green    = float(-F[feasible_mask, -1].min()) \
                                 if n_feasible > 0 else float("nan")
 
                 elapsed = time.perf_counter() - t0

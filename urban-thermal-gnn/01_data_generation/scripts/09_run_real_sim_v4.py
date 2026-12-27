@@ -119,6 +119,9 @@ def load_epw_solar(months=(6, 7, 8)):
 
 
 # ── CWB Hsinchu station monthly hourly climatology ──────────────
+from shared import mean_direction
+
+
 def load_cwb_monthly(months=(6, 7, 8)):
     """Parse cwb_data_{m}.csv -> {month: {hour: dict(ta,rh,ws,wd)}} (means)."""
     out = {}
@@ -154,7 +157,7 @@ def load_cwb_monthly(months=(6, 7, 8)):
                 "ta": float(np.mean(a["ta"])) if a["ta"] else np.nan,
                 "rh": float(np.mean(a["rh"])) if a["rh"] else np.nan,
                 "ws": float(np.mean(a["ws"])) if a["ws"] else 1.5,
-                "wd": float(np.mean(a["wd"])) if a["wd"] else 180.0,
+                "wd": mean_direction(a["wd"]) if a["wd"] else 180.0,
             }
     return out
 

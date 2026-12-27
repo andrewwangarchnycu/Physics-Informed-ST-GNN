@@ -4,6 +4,8 @@ from .climate import (
     solar_position,
     solar_altitude_deg,
     apply_wind_override,
+    mean_direction,
+    load_design_day,
     WIND_SPEED_MIN,
     WIND_SPEED_MAX,
 )
@@ -14,6 +16,8 @@ __all__ = [
     "solar_position",
     "solar_altitude_deg",
     "apply_wind_override",
+    "mean_direction",
+    "load_design_day",
     "WIND_SPEED_MIN",
     "WIND_SPEED_MAX",
 ]

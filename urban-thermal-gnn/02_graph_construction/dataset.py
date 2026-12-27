@@ -498,7 +498,8 @@ class UTCIGraphDataset:
             # ── convective: KNN neighbours filtered by wind direction ─
             if self._wind_dir is not None and knn_raw.shape[1] > 0:
                 wd = math.radians(float(self._wind_dir[t]))
-                downwind = np.array([math.sin(wd), math.cos(wd)])
+                # wind_dir is where the wind comes FROM (CWB/EPW), so air moves the opposite way
+                downwind = -np.array([math.sin(wd), math.cos(wd)])
                 src_local, dst_local = knn_raw[0], knn_raw[1]
                 vec = p[dst_local] - p[src_local]
                 keep = (vec @ downwind) > 0  # dst is downwind of src

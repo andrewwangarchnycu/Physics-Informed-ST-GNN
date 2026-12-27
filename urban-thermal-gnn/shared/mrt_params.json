@@ -1,0 +1,48 @@
+{
+ "params": {
+  "rho_ground": 0.05,
+  "rho_wall": 0.26179,
+  "tau_diffuse": 0.11062,
+  "tau_direct": 0.05971,
+  "r_ground": 0.01732,
+  "r_wall": 0.02937,
+  "r_canopy": 0.01009
+ },
+ "sun_offset_h": 0.5,
+ "bounds": {
+  "rho_ground": [
+   0.05,
+   0.4
+  ],
+  "rho_wall": [
+   0.05,
+   0.6
+  ],
+  "tau_diffuse": [
+   0.05,
+   0.6
+  ],
+  "tau_direct": [
+   0.0,
+   0.4
+  ],
+  "r_ground": [
+   0.0,
+   0.06
+  ],
+  "r_wall": [
+   0.0,
+   0.06
+  ],
+  "r_canopy": [
+   0.0,
+   0.02
+  ]
+ },
+ "report": {
+  "test_RMSE": 3.055,
+  "test_bias": 0.046,
+  "test_R2": 0.9204,
+  "n": 166188
+ }
+}

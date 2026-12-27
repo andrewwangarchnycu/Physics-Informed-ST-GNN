@@ -20,6 +20,7 @@ import csv
 import json
 import math
 import pickle
+import sys
 import argparse
 from pathlib import Path
 from dataclasses import dataclass, field, asdict
@@ -27,6 +28,9 @@ from typing import List, Dict, Optional
 
 import numpy as np
 import yaml  # pip install pyyaml
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from shared import mean_direction
 
 
 # ════════════════════════════════════════════════════════════════
@@ -93,7 +97,7 @@ class EPWData:
                 ta         = float(np.mean([h.ta         for h in hs])),
                 rh         = float(np.mean([h.rh         for h in hs])),
                 wind_speed = float(np.mean([h.wind_speed for h in hs])),
-                wind_dir   = float(np.mean([h.wind_dir   for h in hs])),
+                wind_dir   = mean_direction([h.wind_dir   for h in hs]),
                 ghi        = float(np.mean([h.ghi        for h in hs])),
                 dni        = float(np.mean([h.dni        for h in hs])),
                 dhi        = float(np.mean([h.dhi        for h in hs])),

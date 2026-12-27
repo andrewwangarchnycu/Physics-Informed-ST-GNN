@@ -5,8 +5,10 @@ _shared.py
 [REMOVED_ZH:3]Run，[REMOVED_ZH:1] 01–05 [REMOVED_ZH:1] script import。
 ════════════════════════════════════════════════════════════════
 """
-import math
 import csv
+import json
+import math
+from pathlib import Path
 from dataclasses import dataclass, field, replace
 from typing import List, Dict, Optional
 import numpy as np
@@ -25,6 +27,27 @@ class HourlyClimate:
     dni:        float
     dhi:        float
     dew_point:  float = 0.0
+    horizontal_ir: float = 0.0   # W/m2 from the sky; 0 = unknown
+
+
+def mean_direction(degrees) -> float:
+    """Vector mean of compass directions (the mean of 350 and 10 is 0, not 180)."""
+    r = np.radians(np.asarray(degrees, dtype=float))
+    return float(np.degrees(np.arctan2(np.sin(r).mean(), np.cos(r).mean())) % 360.0)
+
+
+_DESIGN_CLIMATE = Path(__file__).with_name("design_climate.json")
+
+
+def load_design_day(month: int) -> List["HourlyClimate"]:
+    """Hourly weather of the simulated design day (hours 0-23, `hour` = start of the hour).
+
+    Same construction as the V5 training runs: measured CWB monthly means for air temperature,
+    humidity and wind in June-August, sun and sky radiation from the 15th of the month in the
+    regional EPW. Built by 01_data_generation/scripts/17_build_design_climate.py.
+    """
+    rows = json.loads(_DESIGN_CLIMATE.read_text(encoding="utf-8"))["months"][str(int(month))]["hours"]
+    return [HourlyClimate(month=int(month), day=15, **r) for r in rows]
 
 
 # Physically-grounded slider bounds for the "what-if" wind override (see
@@ -92,7 +115,7 @@ class EPWData:
             result.append(HourlyClimate(
                 month=month, day=0, hour=hr,
                 ta=avg("ta"), rh=avg("rh"),
-                wind_speed=avg("wind_speed"), wind_dir=avg("wind_dir"),
+                wind_speed=avg("wind_speed"), wind_dir=mean_direction([h.wind_dir for h in hs]),
                 ghi=avg("ghi"), dni=avg("dni"), dhi=avg("dhi"),
                 dew_point=avg("dew_point"),
             ))
