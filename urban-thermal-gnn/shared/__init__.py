@@ -6,6 +6,7 @@ from .climate import (
     apply_wind_override,
     mean_direction,
     load_design_day,
+    weather_sequence,
     WIND_SPEED_MIN,
     WIND_SPEED_MAX,
 )
@@ -18,6 +19,7 @@ __all__ = [
     "apply_wind_override",
     "mean_direction",
     "load_design_day",
+    "weather_sequence",
     "WIND_SPEED_MIN",
     "WIND_SPEED_MAX",
 ]

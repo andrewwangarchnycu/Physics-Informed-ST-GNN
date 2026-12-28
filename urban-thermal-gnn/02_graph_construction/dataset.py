@@ -179,7 +179,12 @@ class UTCIGraphDataset:
         split:        str = "train",
         knn_k:        int = 8,
         dim_air:      int = 8,
+        feature_version: Optional[int] = None,
+        norm_stats:   Optional[dict] = None,
     ):
+        # feature_version 6 (default when the file has per-scene weather): own weather sequence, wind
+        # direction and solar radiation per scene, geometric shade flag. 5: one shared weather series.
+        # norm_stats: use these statistics instead of the file's (to run a model trained on another set).
         self._h5_path = str(h5_path)
         self._knn_k   = knn_k
         self._dim_air = dim_air
@@ -226,14 +231,17 @@ class UTCIGraphDataset:
                 }
 
             # split IDs
-            split_key = {
-                "train": "train_ids",
-                "val":   "val_ids",
-                "test":  "test_ids",
-            }[split]
+            split_key = f"{split}_ids"      # train, val, test, or a named test group such as test_nlsc
             self._ids: List[int] = (
                 hf[f"splits/{split_key}"][()].tolist()
             )
+            has_v6 = bool(self._ids) and "shade" in hf[f"scenarios/{self._ids[0]}"]
+            self.feature_version = int(feature_version or (6 if has_v6 else 5))
+            if self.feature_version >= 6 and not has_v6:
+                raise ValueError(f"{h5_path} has no per-scene weather and shade data")
+            self._site = tuple(hf["metadata"].attrs.get("lat_lon", (24.80, 120.97)))
+        if norm_stats is not None:
+            self._norm_stats = norm_stats
 
         # ── KNN edge cache (0-indexed in air-node space) ──────────
         self._knn_cache: Dict[int, torch.Tensor] = {}
@@ -307,6 +315,11 @@ class UTCIGraphDataset:
             in_shadow    = grp["in_shadow"][()].astype(np.float32)  # (T, N)
             bldg_height  = grp["building_height"][()]         # (N,)
             tree_height  = grp["tree_height"][()]             # (N,)
+            climate, month = None, None
+            if self.feature_version >= 6:
+                climate   = grp["climate"][()]                 # (T, 8), see script 19
+                month     = int(grp.attrs["assigned_month"])
+                in_shadow = grp["shade"][()].astype(np.float32)
 
         N = sensor_pts.shape[0]
         actual_T = ta.shape[0]
@@ -335,7 +348,7 @@ class UTCIGraphDataset:
         # ── V2: compute surface temperature as 9th feature ────────
         if self._dim_air >= 9:
             ts_nt = self._compute_surface_temp(
-                ta.T, va.T, rh.T, svf, N, actual_T)  # (N, T) raw °C
+                ta.T, va.T, rh.T, svf, N, actual_T, climate)  # (N, T) raw °C
             # Normalize: use 'ts' stats if available, otherwise derive from ta stats
             if "ts" in self._norm_stats:
                 ts_n = norm(ts_nt.T, "ts").T  # norm expects (T, N)
@@ -394,6 +407,12 @@ class UTCIGraphDataset:
                     air_kwargs["sensor_mask"] = torch.from_numpy(sensor_mask_n)
 
         data["air"] = NodeStorage(**air_kwargs)
+        data.env_seq = data.time_seq = None
+        if climate is not None:
+            from shared import weather_sequence
+            env, clock = weather_sequence(month, self._sim_hours, climate[:, 0], climate[:, 1], climate[:, 2],
+                                          climate[:, 3], climate[:, 4], *self._site)
+            data.env_seq, data.time_seq = torch.from_numpy(env), torch.from_numpy(clock)
 
         # ── object NodeStorage (building + tree features) ─────────
         scenario = self._scenario_map.get(sid)
@@ -469,6 +488,7 @@ class UTCIGraphDataset:
                 return [{}] * T
             shadow_src = g["shadow_src"][()]  # (T, N) int16, -1 = none
             veg_src    = g["veg_src"][()]     # (T, N) int16, -1 = none
+            wind_dir   = g["wind_dir"][()] if "wind_dir" in g else self._wind_dir
 
         knn_raw = self._get_knn_edges(sid, sensor_pts).numpy()  # (2, E) local air idx
         p = sensor_pts.astype(np.float64)
@@ -496,8 +516,8 @@ class UTCIGraphDataset:
                 edges_t["veg_et"] = (src, dst, None)
 
             # ── convective: KNN neighbours filtered by wind direction ─
-            if self._wind_dir is not None and knn_raw.shape[1] > 0:
-                wd = math.radians(float(self._wind_dir[t]))
+            if wind_dir is not None and knn_raw.shape[1] > 0:
+                wd = math.radians(float(wind_dir[t]))
                 # wind_dir is where the wind comes FROM (CWB/EPW), so air moves the opposite way
                 downwind = -np.array([math.sin(wd), math.cos(wd)])
                 src_local, dst_local = knn_raw[0], knn_raw[1]
@@ -514,7 +534,7 @@ class UTCIGraphDataset:
 
     def _compute_surface_temp(self, ta_nt: np.ndarray, va_nt: np.ndarray,
                                rh_nt: np.ndarray, svf: np.ndarray,
-                               N: int, T: int) -> np.ndarray:
+                               N: int, T: int, climate: Optional[np.ndarray] = None) -> np.ndarray:
         """
         Compute surface temperature (N, T) for the 9th air-node feature.
 
@@ -525,7 +545,7 @@ class UTCIGraphDataset:
         """
         ts = np.zeros((N, T), dtype=np.float32)
 
-        if self._epw_data is None or not self._clim_map:
+        if climate is None and (self._epw_data is None or not self._clim_map):
             # Graceful fallback: approximate surface temp as air temp + offset
             ts[:] = ta_nt + 5.0
             return ts
@@ -539,13 +559,15 @@ class UTCIGraphDataset:
         for t_idx, hr in enumerate(self._sim_hours):
             if t_idx >= T:
                 break
-            clim = self._clim_map.get(hr)
-            if clim is None:
-                ts[:, t_idx] = ta_nt[:, t_idx] + 5.0
-                continue
-
-            ghi = float(clim.ghi)
-            rh_scalar = float(clim.rh) / 100.0  # EPW stores 0-100
+            if climate is not None:              # weather of the scene itself
+                ghi, rh_scalar = float(climate[t_idx, 4]), float(climate[t_idx, 1]) / 100.0
+            else:
+                clim = self._clim_map.get(hr)
+                if clim is None:
+                    ts[:, t_idx] = ta_nt[:, t_idx] + 5.0
+                    continue
+                ghi = float(clim.ghi)
+                rh_scalar = float(clim.rh) / 100.0  # EPW stores 0-100
 
             # Use per-sensor wind speed (already spatially varied in HDF5)
             ts[:, t_idx] = compute_surface_temp_scalar_batch(

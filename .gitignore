@@ -41,3 +41,6 @@
 gis_data/building_mask.tif
 gis_data/building_mask.tif.aux.xml
 gis_data/building_mask_poly.*
+
+# --- NLSC 3D building model (152 MB, licensed source data) ---
+urban-thermal-gnn/data/nlsc_3D/

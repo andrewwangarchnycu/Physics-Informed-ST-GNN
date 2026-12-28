@@ -284,14 +284,10 @@ class FitnessEvaluator:
 
         # [REMOVED_ZH:4]（[REMOVED_ZH:4] import）
         from geometry_converter import GNNInputBuilder
-        from train import build_env_time_seq
 
-        self._builder = GNNInputBuilder(norm_stats, epw_data, dim_air=dim_air)
-        env_seq, time_seq = build_env_time_seq(epw_data,
-                                               list(range(8, 19)),  # 8:00–18:00
-                                               month=7,
-                                               wind_speed_override=wind_speed_override,
-                                               wind_dir_override=wind_dir_override)
+        self._builder = GNNInputBuilder(norm_stats, epw_data, dim_air=dim_air,
+                                        feature_version=getattr(model, "feature_version", 5))
+        env_seq, time_seq = self._builder.weather_sequence(7, wind_speed_override, wind_dir_override)
         self.env_seq  = env_seq.to(device)
         self.time_seq = time_seq.to(device)
 

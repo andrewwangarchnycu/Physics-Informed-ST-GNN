@@ -37,6 +37,7 @@ from dataset import UTCIGraphDataset
 from urbangraph import UrbanGraph, build_model
 from shared import EPWData, solar_position, apply_wind_override
 from live_loss_plot import LiveLossPlotter
+from fair_test.fast import make_forward        # all hours in one pass; same operations as UrbanGraph.forward
 
 
 # ════════════════════════════════════════════════════════════════
@@ -132,6 +133,9 @@ class Trainer:
             epw, sim_hours, month=7)
         self.env_seq  = self.env_seq.to(device)
         self.time_seq = self.time_seq.to(device)
+        self._forward = make_forward(self.model)
+        self._cache   = {}                          # graphs are static: build each one once
+        self._rng     = np.random.default_rng(int(tr.get("seed", 0)))
 
         # Training history
         self.history = {"train_loss": [], "val_loss": [],
@@ -149,8 +153,13 @@ class Trainer:
 
     def _forward_one(self, data) -> dict:
         """Perform forward propagation on single HeteroData and compute loss."""
-        obj_feat  = data["object"].x.to(self.device)       # (N_obj, 7)
-        air_feat  = data["air"].x.to(self.device)           # (N_air, T, dim_air)
+        if not getattr(data, "_on_device", False):         # move once; the batched forward keys its edge cache on the tensor
+            for part, names in (("object", ("x",)), ("air", ("x", "y", "pos"))):
+                for k in names:
+                    setattr(data[part], k, getattr(data[part], k).to(self.device))
+            data._on_device = True
+        obj_feat  = data["object"].x                       # (N_obj, 7)
+        air_feat  = data["air"].x                           # (N_air, T, dim_air)
         target    = data["air"].y.to(self.device)           # (N_air, T)
         air_pos   = data["air"].pos.to(self.device)
 
@@ -164,14 +173,12 @@ class Trainer:
         # Dynamic edges
         dynamic_edges = getattr(data, "dynamic_edges", [{}] * air_feat.shape[1])
 
-        pred = self.model(
-            obj_feat      = obj_feat,
-            air_feat      = air_feat,
-            dynamic_edges = dynamic_edges,
-            static_edges  = static_edges,
-            env_seq       = self.env_seq,
-            time_seq      = self.time_seq,
-        )
+        # Feature version 6: weather of the scene itself; older sets share one series
+        env_seq, time_seq = self.env_seq, self.time_seq
+        if getattr(data, "env_seq", None) is not None:
+            env_seq, time_seq = data.env_seq.to(self.device), data.time_seq.to(self.device)
+
+        pred = self._forward(obj_feat, air_feat, dynamic_edges, static_edges, env_seq, time_seq)
 
         # SVF / shadow / bldg_height (read from npz fields)
         svf       = air_feat[:, 0, 4]          # (N_air,) — SVF is static, take t=0
@@ -180,7 +187,7 @@ class Trainer:
 
         # Solar altitude angle sequence (T,)
         T      = air_feat.shape[1]
-        sol_alt = self.env_seq[:T, 6] * 90.0  # denormalize
+        sol_alt = env_seq[:T, 6] * 90.0  # denormalize
 
         # Pull sensor supervision tensors if present in the graph
         sensor_utci = getattr(data["air"], "sensor_utci", None)
@@ -211,9 +218,13 @@ class Trainer:
         all_pred, all_tgt = [], []
         n = len(dataset)
 
+        order = self._rng.permutation(n) if train else range(n)   # new order every epoch
         with torch.set_grad_enabled(train):
-            for idx in range(n):
-                data = dataset.get(idx)
+            for idx in map(int, order):
+                key = (id(dataset), idx)
+                if key not in self._cache:
+                    self._cache[key] = dataset.get(idx)
+                data = self._cache[key]
                 losses, pred, tgt = self._forward_one(data)
                 l = losses["loss_total"]
 
@@ -278,6 +289,8 @@ class Trainer:
                 torch.save({"epoch": epoch,
                              "model_state": self.model.state_dict(),
                              "val_loss": self.best_val_loss,
+                             "feature_version": self.train_ds.feature_version,
+                             "norm_stats": self.train_ds.norm_stats,
                              "val_r2":   va_stats["r2"]}, ckpt)
                 print(f"    * Best model saved (val_loss={self.best_val_loss:.4f})")
             else:
@@ -372,6 +385,7 @@ def main(cfg_path:      str  = "../../00_config/urbangraph_params.yaml",
     cfg["model"]["out_timesteps"] = len(train_ds.sim_hours)
 
     # Model
+    torch.manual_seed(int(cfg["training"].get("seed", 0)))
     model = build_model(cfg)
     if finetune_ckpt and Path(finetune_ckpt).exists():
         import warnings

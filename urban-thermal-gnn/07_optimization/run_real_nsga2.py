@@ -77,6 +77,8 @@ model_cfg = {"model": {"out_timesteps": 11, "dim_air": dim_air}}
 model = build_model(model_cfg).to(DEVICE)
 model.load_state_dict(state)
 model.eval()
+model.feature_version = int(ckpt.get("feature_version", 5))
+norm_stats = ckpt.get("norm_stats") or norm_stats
 print(f"    model loaded, epoch={ckpt.get('epoch','?')}, val_R2={ckpt.get('val_r2','?')}, dim_air={dim_air}")
 
 from chromosome import ChromosomeConfig

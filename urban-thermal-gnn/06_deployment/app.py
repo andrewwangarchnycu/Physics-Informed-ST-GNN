@@ -140,6 +140,9 @@ async def startup():
     _model = build_model(cfg).to(DEVICE)
     _model.load_state_dict(ckpt["model_state"])
     _model.eval()
+    _model.feature_version = int(ckpt.get("feature_version", 5))
+    if ckpt.get("norm_stats"):              # the checkpoint's own statistics win over the data file
+        _norm_stats = ckpt["norm_stats"]
     log.info(f"[startup] model loaded  epoch={ckpt.get('epoch','?')}  "
              f"val_R²={ckpt.get('val_r2', '?')}")
 
@@ -348,9 +351,9 @@ async def _handle_predict(ws: WebSocket, msg_id: str,
 def _predict_sync(data: dict) -> dict:
     """Synchronous GNN inference — runs inside executor thread."""
     from geometry_converter import GNNInputBuilder, dynamic_edges_to_torch
-    from train import build_env_time_seq
 
-    builder   = GNNInputBuilder(_norm_stats, _epw_data, dim_air=_dim_air)
+    builder   = GNNInputBuilder(_norm_stats, _epw_data, dim_air=_dim_air,
+                                feature_version=getattr(_model, "feature_version", 5))
     gnn_in    = builder.build(data)
 
     if gnn_in is None:
@@ -369,8 +372,8 @@ def _predict_sync(data: dict) -> dict:
     # only month (+ optional wind override) are free parameters here.
     month = int(data.get("month", 7))
     hours = GNNInputBuilder.SIM_HOURS
-    env_seq, time_seq = build_env_time_seq(
-        _epw_data, hours, month=month,
+    env_seq, time_seq = builder.weather_sequence(
+        month,
         wind_speed_override=data.get("wind_speed_override"),
         wind_dir_override=data.get("wind_dir_override"),
     )

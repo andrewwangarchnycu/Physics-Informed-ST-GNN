@@ -284,14 +284,16 @@ def compute_nearest_building_height(sensor_pts: np.ndarray,
         return bh
 
     pts = np.asarray(sensor_pts, dtype=np.float64)                       # (N, 2)
-    centers = np.array([np.array(b["footprint"], dtype=float).mean(axis=0)
-                         for b in buildings])                            # (M, 2)
     heights = np.array([float(b.get("height", 0)) for b in buildings])   # (M,)
 
     # (N, M) distance matrix -> nearest building per point. Was an O(N*M)
     # Python double loop; fine to materialize the full matrix since M
     # (building count) is small.
-    d = np.linalg.norm(pts[:, None, :] - centers[None, :, :], axis=2)
+    # Distance to the wall, as in the training data (_static_fields in
+    # 14_run_lbt_recipe_v5.py), not to the building centre.
+    import shapely
+    polys = np.array([shapely.Polygon(np.asarray(b["footprint"], dtype=float)[:, :2]) for b in buildings])
+    d = shapely.distance(shapely.points(pts)[:, None], polys[None, :])
     nearest = np.argmin(d, axis=1)
     bh = heights[nearest].astype(np.float32)
 
@@ -566,7 +568,10 @@ class GNNInputBuilder:
     SIM_HOURS = list(range(8, 19))   # 8:00 – 18:00, T=11
 
     def __init__(self, norm_stats: dict, epw_data, dim_air: int = 9,
-                 canopy_loader=None, osm_loader=None):
+                 canopy_loader=None, osm_loader=None, feature_version: int = 5):
+        # Must be the version the checkpoint was trained with: 6 = geometric shade flag
+        # and own weather sequence, 5 = the older definitions (see dataset.py).
+        self.feature_version = feature_version
         self.norm_stats     = norm_stats
         self.epw_data       = epw_data
         self.dim_air        = dim_air
@@ -590,6 +595,21 @@ class GNNInputBuilder:
         typical = load_design_day(month)
         typical = apply_wind_override(typical, wind_speed_override, wind_dir_override)
         return {h.hour: h for h in typical}
+
+    def weather_sequence(self, month: int, wind_speed_override: float | None = None,
+                         wind_dir_override: float | None = None):
+        """(env_seq, time_seq) tensors for the model, matching the training of this feature version."""
+        import torch
+        if self.feature_version < 6:
+            from train import build_env_time_seq
+            return build_env_time_seq(self.epw_data, self.SIM_HOURS, month=month,
+                                      wind_speed_override=wind_speed_override, wind_dir_override=wind_dir_override)
+        from shared import weather_sequence
+        day = self._build_clim_map(month, wind_speed_override, wind_dir_override)
+        col = lambda k: [getattr(day[h], k) for h in self.SIM_HOURS]
+        env, clock = weather_sequence(month, self.SIM_HOURS, col("ta"), col("rh"), col("wind_speed"), col("wind_dir"),
+                                      col("ghi"), self.epw_data.latitude, self.epw_data.longitude, self.epw_data.timezone)
+        return torch.from_numpy(env), torch.from_numpy(clock)
 
     def _sun(self, clim) -> tuple:
         """(altitude, azimuth) at the middle of the weather hour, as in the simulations.
@@ -786,9 +806,11 @@ class GNNInputBuilder:
                 ta, rh, float(clim.dni), float(clim.dhi), sol_alt, views, clear, through,
                 horizontal_ir=float(clim.horizontal_ir))
             mrt = mrt.astype(np.float32)
-            # Same definition as the training data (14_run_lbt_recipe_v5.py):
-            # shaded = short wave adds less than 3 degC to MRT
-            in_shadow = (mrt_sw < 3.0).astype(np.float32)
+            # Same definition as the training data. Version 6: a building or canopy blocks the sun.
+            # Version 5 (14_run_lbt_recipe_v5.py): short wave adds less than 3 degC to MRT, which
+            # diffuse light alone exceeds by day, so that flag was almost always 0 before 18:00.
+            in_shadow = (mrt_physics.beam_blocked(clear, through) if self.feature_version >= 6
+                         else (mrt_sw < 3.0).astype(np.float32))
 
             # [REMOVED_ZH:3]
             ta_n  = _norm(ta,  ns, "ta")

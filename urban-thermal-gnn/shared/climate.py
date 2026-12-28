@@ -50,6 +50,22 @@ def load_design_day(month: int) -> List["HourlyClimate"]:
     return [HourlyClimate(month=int(month), day=15, **r) for r in rows]
 
 
+def weather_sequence(month: int, hours, ta, rh, wind_speed, wind_from, ghi,
+                     lat: float, lon: float, tz: float = 8.0):
+    """Global model input of feature version 6, one row per hour: (T, 7) weather and (T, 2) time.
+
+    Built from the weather of the scene itself, with the sun at mid-hour as in the simulations.
+    Training (dataset.py) and the tool (geometry_converter.py) both call this function.
+    """
+    env, clock = np.zeros((len(hours), 7), np.float32), np.zeros((len(hours), 2), np.float32)
+    for i, h in enumerate(hours):
+        alt, _ = solar_position(lat, lon, tz, int(month), 15, h + 1)
+        w, c = math.radians(float(wind_from[i])), 2 * math.pi * h / 24
+        env[i] = [ta[i] / 35, rh[i] / 100, wind_speed[i] / 8, math.sin(w), math.cos(w), ghi[i] / 1000, max(0.0, alt) / 90]
+        clock[i] = [math.sin(c), math.cos(c)]
+    return env, clock
+
+
 # Physically-grounded slider bounds for the "what-if" wind override (see
 # 06_deployment app.py / frontend wind sliders): 0-8 m/s matches BOTH the
 # real CWB Jun/Jul/Aug climatology at this site (raw obs range 0-7.9 m/s,

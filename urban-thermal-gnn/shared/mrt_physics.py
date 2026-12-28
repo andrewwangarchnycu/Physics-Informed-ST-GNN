@@ -139,6 +139,11 @@ def sun_exposure(pts, buildings, trees, alt_deg, az_deg):
     return _horizon_tan(pts, a, E, H) < t, _through_canopy(pts, a, t, _tree_array(trees))
 
 
+def beam_blocked(clear, canopy_hit):
+    """Shade flag of feature version 6: 1 where a building or a canopy stands between the point and the sun."""
+    return 1.0 - (np.asarray(clear, bool) & ~np.asarray(canopy_hit, bool)).astype(np.float32)
+
+
 # ── radiation balance ───────────────────────────────────────────
 def mrt(ta, rh, dni, dhi, alt_deg, views, clear, canopy_hit, params=None, horizontal_ir=0.0):
     """Returns (MRT, short-wave part of MRT), both in degC / K, per point."""
