@@ -3,6 +3,7 @@
   simulated MRT : the MRT input comes from the simulation, as in training
   tool MRT      : the MRT input comes from shared/mrt_physics.py, as in the design tool
 V5-300 runs with its own features and statistics; its weather input carries the wind of the scene, as in the tool.
+test_v5 is also reported without the scenes whose humidity sensor was faulty (rule of script 21): "test_v5 sound".
 The wind group holds four designs at 1, 3 and 6 m/s: UTCI has to fall as wind rises.
 
 python compare_v5_v6.py [--v6 checkpoints_v6/best_model.pt]
@@ -20,6 +21,12 @@ import __main__
 __main__.EPWData, __main__.HourlyClimate = EPWData, HourlyClimate
 SIM = ROOT / "01_data_generation/outputs"; V6 = SIM / "real_simulations_v6"
 GROUPS = ("test_v5", "test_nlsc", "test_design", "test_wind")
+
+
+def humidity_fault(c):
+    """Daytime dew point above 30 C, below 16 C or varying by more than 6 C; c: hourly climate of a scene."""
+    a = np.log(np.clip(c[:, 1], 1, 100) / 100) + 17.625 * c[:, 0] / (243.04 + c[:, 0]); d = 243.04 * a / (17.625 - a)
+    return bool(d.max() > 30 or d.min() < 16 or np.ptp(d) > 6)
 
 
 def physical_mrt(g, sc, month, site):
@@ -62,10 +69,13 @@ def main():
                         with torch.no_grad(): u = m(obj_feat=d["object"].x.to(dev), air_feat=x.to(dev), dynamic_edges=d.dynamic_edges, static_edges=st, env_seq=env.to(dev), time_seq=clock.to(dev)).cpu().numpy() * norm["utci"]["std"] + norm["utci"]["mean"]
                         err[kind].append((u - y).ravel())
                         if group == "test_wind": wind.setdefault(f"{name}, {kind}", []).append(float(u.mean())); wind.setdefault("simulation", {})[int(sid)] = float(y.mean())
-                t = np.concatenate(truth)
-                for kind, e in err.items():
-                    e = np.concatenate(e); r = dict(R2=1 - (e ** 2).mean() / t.var(), RMSE=np.sqrt((e ** 2).mean()), MAE=np.abs(e).mean(), bias=e.mean()); result[f"{group} | {name} | {kind}"] = {k: round(float(v), 3) for k, v in r.items()}
-                    print(f"{group:12s} {name:7s} {kind:14s} n={len(ds._ids):3d}", result[f"{group} | {name} | {kind}"], flush=True)
+                parts = {group: list(range(len(truth)))}
+                if group == "test_v5": parts["test_v5 sound"] = [i for i, sid in enumerate(ds._ids) if not humidity_fault(h[f"scenarios/{sid}/climate"][()])]
+                for part, keep in parts.items():
+                  t = np.concatenate([truth[i] for i in keep])
+                  for kind, e in err.items():
+                    e = np.concatenate([e[i] for i in keep]); r = dict(R2=1 - (e ** 2).mean() / t.var(), RMSE=np.sqrt((e ** 2).mean()), MAE=np.abs(e).mean(), bias=e.mean()); result[f"{part} | {name} | {kind}"] = {k: round(float(v), 3) for k, v in r.items()}
+                    print(f"{part:14s} {name:7s} {kind:14s} n={len(keep):3d}", result[f"{part} | {name} | {kind}"], flush=True)
     if wind:
         wind["simulation"] = list(wind["simulation"].values())
         for k, v in wind.items():

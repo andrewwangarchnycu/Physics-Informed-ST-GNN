@@ -121,6 +121,8 @@ def simulate(sid):
     b12.build_model(sc).to_hbjson(name=f"scene_{sid:04d}", folder=str(run))
     iot = pickle.load(open(IOT, "rb")); st = sc["station"]; own = dict(iot)       # air temperature / humidity of a real station
     for k in ("site_temp_id", "site_rh_id"): own[k] = {sid: iot[k][st] if st is not None else None}
+    if sc.get("rh24") is not None:                                                # faulty humidity sensor, see script 21
+        own["rh"] = {**iot["rh"], "fixed": {sc["assigned_month"]: sc["rh24"]}}; own["site_rh_id"] = {sid: "fixed"}
     epw, src = e13.build_scenario_epw(EPW(str(e13.TMY_EPW)), sc, own, e13.load_cwb_monthly())
     ws, wd = list(epw.wind_speed.values), list(epw.wind_direction.values)
     idx = [i for i, d in enumerate(epw.wind_speed.datetimes) if d.month == sc["assigned_month"]]
