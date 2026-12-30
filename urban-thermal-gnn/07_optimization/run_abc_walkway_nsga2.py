@@ -4,8 +4,8 @@ run_abc_walkway_nsga2.py
 Three-objective NSGA-II runs (mean_utci, walkway_exposure, -green_ratio)
 comparing three fixed pedestrian route definitions (A/B/C) through the
 SAME 80x80 m site and building-design search space, using the trained
-PI-ST-GNN V5-300 checkpoint (real Radiance/EnergyPlus-simulated real-scene
-model; falls back to V4/V2 if the V5-300 checkpoint is unavailable).
+PI-ST-GNN V6 checkpoint (real Radiance/EnergyPlus-simulated real-scene
+model; falls back to V5-300/V4/V2 if the V6 checkpoint is unavailable).
 
 This is the "A/B/C comparison experiment" requested to address the
 committee's complaint that the thesis lacked a return to building-form and
@@ -40,7 +40,7 @@ Usage:
     python run_abc_walkway_nsga2.py --route C
 
 Produces:
-  outputs/nsga2_route_A.json / _B.json / _C.json
+  outputs/nsga2_route_A_v6.json / _B_v6.json / _C_v6.json (V5-300 and older: without _v6)
 """
 import sys, json, time, argparse
 from pathlib import Path
@@ -60,10 +60,12 @@ sys.path.insert(0, str(_ROOT / "02_graph_construction"))
 OUT_DIR = _HERE / "outputs"
 OUT_DIR.mkdir(exist_ok=True)
 
+_CKPT_V6    = _ROOT / "04_training" / "checkpoints_v6" / "best_model.pt"
 _CKPT_V5    = _ROOT / "04_training" / "checkpoints_v5_300" / "best_model.pt"
 _CKPT_V4    = _ROOT / "04_training" / "checkpoints_v4" / "best_model.pt"
 _CKPT_V2    = _ROOT / "checkpoints_v2_fixed" / "best_model.pt"
-CKPT_PATH   = _CKPT_V5 if _CKPT_V5.exists() else (_CKPT_V4 if _CKPT_V4.exists() else _CKPT_V2)
+CKPT_PATH   = next((p for p in (_CKPT_V6, _CKPT_V5, _CKPT_V4) if p.exists()), _CKPT_V2)
+OUT_TAG     = "_v6" if CKPT_PATH == _CKPT_V6 else ""      # keeps the V5-300 results of the thesis
 _H5_V5      = _ROOT / "01_data_generation/outputs/real_simulations_v5/ground_truth_v5.h5"
 _H5_V4      = _ROOT / "01_data_generation/outputs/real_simulations_v4/ground_truth_v4.h5"
 _H5_LEGACY  = _ROOT / "01_data_generation/outputs/raw_simulations/ground_truth.h5"
@@ -167,7 +169,7 @@ def main(route_key: str, pop_size: int, n_gen: int, seed: int):
         "final_pareto": result["pareto_designs"],
         "status": result["status"],
     }
-    out_path = OUT_DIR / f"nsga2_route_{route_key}.json"
+    out_path = OUT_DIR / f"nsga2_route_{route_key}{OUT_TAG}.json"
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, indent=2, default=float)
     print(f"[4] Saved: {out_path}")

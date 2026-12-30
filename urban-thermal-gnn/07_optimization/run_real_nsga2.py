@@ -3,7 +3,7 @@ run_real_nsga2.py
 ==================
 Standalone script that actually executes the real NSGA-II optimizer
 (nsga2_engine.NSGA2Optimizer + fitness.FitnessEvaluator) against the
-trained PI-ST-GNN checkpoint (V5-300 by default; falls back to V4/V2 if
+trained PI-ST-GNN checkpoint (V6 by default; falls back to V5-300/V4/V2 if
 unavailable), mirroring exactly how 06_deployment/app.py wires these
 objects together for the live Grasshopper WebSocket endpoint.
 
@@ -18,7 +18,7 @@ not yet wired into this evaluator -- this script honestly reflects the
 current 2-objective implementation, it does not fabricate a third axis.
 
 Produces:
-  outputs/nsga2_real_run.json   (per-generation progress log + final Pareto set)
+  outputs/nsga2_real_run_v6.json   (V5-300 and older: nsga2_real_run.json; per-generation progress log + final Pareto set)
 """
 import sys, json, time
 from pathlib import Path
@@ -38,10 +38,12 @@ sys.path.insert(0, str(_ROOT / "02_graph_construction"))
 OUT_DIR = _HERE / "outputs"
 OUT_DIR.mkdir(exist_ok=True)
 
+_CKPT_V6    = _ROOT / "04_training" / "checkpoints_v6" / "best_model.pt"
 _CKPT_V5    = _ROOT / "04_training" / "checkpoints_v5_300" / "best_model.pt"
 _CKPT_V4    = _ROOT / "04_training" / "checkpoints_v4" / "best_model.pt"
 _CKPT_V2    = _ROOT / "checkpoints_v2_fixed" / "best_model.pt"
-CKPT_PATH   = _CKPT_V5 if _CKPT_V5.exists() else (_CKPT_V4 if _CKPT_V4.exists() else _CKPT_V2)
+CKPT_PATH   = next((p for p in (_CKPT_V6, _CKPT_V5, _CKPT_V4) if p.exists()), _CKPT_V2)
+OUT_TAG     = "_v6" if CKPT_PATH == _CKPT_V6 else ""      # keeps the V5-300 results of the thesis
 _H5_V5      = _ROOT / "01_data_generation/outputs/real_simulations_v5/ground_truth_v5.h5"
 _H5_V4      = _ROOT / "01_data_generation/outputs/real_simulations_v4/ground_truth_v4.h5"
 _H5_LEGACY  = _ROOT / "01_data_generation/outputs/raw_simulations/ground_truth.h5"
@@ -129,7 +131,7 @@ out = {
     "final_pareto": result["pareto_designs"],
     "status": result["status"],
 }
-out_path = OUT_DIR / "nsga2_real_run.json"
+out_path = OUT_DIR / f"nsga2_real_run{OUT_TAG}.json"
 with open(out_path, "w", encoding="utf-8") as f:
     json.dump(out, f, ensure_ascii=False, indent=2, default=float)
 print(f"[4] Saved: {out_path}")

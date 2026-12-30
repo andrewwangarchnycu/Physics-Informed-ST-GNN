@@ -51,18 +51,20 @@ logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s  %(levelname)s  %(message)s")
 log = logging.getLogger("uvicorn")
 
-# ── model paths (prefer V5-300 real-data checkpoint; fall back V4 -> V2 -> V1)
+# ── model paths (prefer V6; fall back V5-300 -> V4 -> V2 -> V1)
+_CKPT_V6     = _ROOT / "04_training" / "checkpoints_v6" / "best_model.pt"
 _CKPT_V5_300 = _ROOT / "04_training" / "checkpoints_v5_300" / "best_model.pt"
 _CKPT_V4     = _ROOT / "04_training" / "checkpoints_v4" / "best_model.pt"
 _CKPT_V2     = _ROOT / "checkpoints_v2" / "best_model.pt"
 _CKPT_V1     = _ROOT / "04_training" / "checkpoints" / "best_model.pt"
-CKPT_PATH    = (_CKPT_V5_300 if _CKPT_V5_300.exists()
+CKPT_PATH    = (_CKPT_V6 if _CKPT_V6.exists()
+                else _CKPT_V5_300 if _CKPT_V5_300.exists()
                 else _CKPT_V4 if _CKPT_V4.exists()
                 else _CKPT_V2 if _CKPT_V2.exists() else _CKPT_V1)
 _H5_V5       = _ROOT / "01_data_generation/outputs/real_simulations_v5/ground_truth_v5.h5"
 _H5_V4       = _ROOT / "01_data_generation/outputs/real_simulations_v4/ground_truth_v4.h5"
 _H5_LEGACY   = _ROOT / "01_data_generation/outputs/raw_simulations/ground_truth.h5"
-H5_PATH      = (_H5_V5 if (CKPT_PATH == _CKPT_V5_300 and _H5_V5.exists())
+H5_PATH      = (_H5_V5 if (CKPT_PATH in (_CKPT_V6, _CKPT_V5_300) and _H5_V5.exists())   # V6 carries its own statistics
                 else _H5_V4 if _H5_V4.exists() else _H5_LEGACY)
 EPW_PKL_PATH = _ROOT / "01_data_generation/outputs/raw_simulations/epw_data.pkl"
 DEVICE       = "cuda" if torch.cuda.is_available() else "cpu"
@@ -120,7 +122,8 @@ async def startup():
     # ── load GNN model ────────────────────────────────────────────────
     global _dim_air
     from urbangraph import build_model
-    ckpt_label = ("V5-300" if CKPT_PATH == _CKPT_V5_300
+    ckpt_label = ("V6" if CKPT_PATH == _CKPT_V6
+                  else "V5-300" if CKPT_PATH == _CKPT_V5_300
                   else "V4" if CKPT_PATH == _CKPT_V4
                   else "V2" if CKPT_PATH == _CKPT_V2 else "V1")
     log.info(f"[startup] loading {ckpt_label} checkpoint: {CKPT_PATH}")
