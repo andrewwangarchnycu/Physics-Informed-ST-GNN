@@ -3,23 +3,24 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Urban heat as a graph</title>
-<meta name="claude:search" content="Interactive portfolio page that shows how a graph neural network predicts outdoor thermal comfort (UTCI) from buildings and trees. Six chapters: city as graph, feature layers, message passing, thermal field, validation, design feedback. Black ground, white axonometric city models, heat-coloured voxels and networks; readers drag the 3D views, scrub hours and compare design variants.">
+<title>ShadeGraph</title>
+<meta name="claude:search" content="ShadeGraph: interactive portfolio page that shows how a graph neural network predicts outdoor thermal comfort (UTCI) from buildings and trees. Six chapters: city as graph, feature layers, message passing, thermal field, validation, design feedback. Black ground, white axonometric city models, heat-coloured voxels and networks; readers drag the 3D views, scrub hours and compare design variants.">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Questrial&display=swap">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="hero" id="top">
-  <canvas id="atlas" tabindex="0" role="img" aria-label="Axonometric map of north-west Taiwan. Grey columns show building density, coloured columns the 300 sampled sites, taller and brighter where the simulated 14:00 heat index is higher."></canvas>
+  <canvas id="atlas" tabindex="0" role="img" aria-label="Axonometric map of north-west Taiwan. Grey columns show building density, coloured columns the 332 real sites, taller and brighter where the simulated 14:00 heat index is higher."></canvas>
   <nav class="scroll" aria-label="Chapters"><a href="#graph">Graph</a><a href="#features">Features</a><a href="#flow">Information flow</a><a href="#field">Field</a><a href="#validation">Validation</a><a href="#design">Design loop</a><button id="motion" type="button" aria-pressed="false">Pause motion</button></nav>
   <div class="title">
-    <h1>Urban heat as a graph</h1>
-    <p>A neural network that reads buildings, trees and open ground as one connected network, then predicts how hot each spot will feel to a pedestrian, hour by hour.</p>
+    <h1>ShadeGraph</h1>
+    <p>Urban heat as a graph. A neural network reads buildings, trees and open ground as one connected network, then predicts how hot each spot will feel to a pedestrian, hour by hour.</p>
   </div>
   <dl class="key">
-    <div><dt>real sites from OpenStreetMap</dt><dd>300</dd></div>
-    <div><dt>typical error on 45 unseen sites, against simulation</dt><dd>0.83 °C</dd></div>
-    <div><dt>of the variation in heat explained (R²)</dt><dd>97.5%</dd></div>
+    <div><dt>real sites in north-west Taiwan</dt><dd>332</dd></div>
+    <div><dt>typical error on 77 unseen sites, against simulation</dt><dd>0.25 °C</dd></div>
+    <div><dt>the same error when radiant heat is estimated, as in the design tool</dt><dd>0.64 °C</dd></div>
+    <div><dt>of the variation in heat explained (R²)</dt><dd>99.6%</dd></div>
   </dl>
 </header>
 
@@ -42,7 +43,7 @@
     <div class="side">
       <h3>Feature matrix</h3>
       <p class="note">One column per node, coolest prediction on the left. Point at it to find that node in the stack. Dim layers are uniform across the site.</p>
-      <canvas id="matrix" class="matrix" tabindex="0" role="img" aria-label="Matrix of nine features by 310 nodes"></canvas>
+      <canvas id="matrix" class="matrix" tabindex="0" role="img" aria-label="Matrix of nine features by 255 nodes"></canvas>
       <p id="mread" class="read" aria-live="polite"></p>
       <div class="ctl"><label>Hour <input type="range" id="h2" min="0" max="10" value="6"><output id="o2"></output></label><label>Explode <input type="range" id="exp" min="0" max="100" value="100"></label></div>
     </div>
@@ -56,12 +57,12 @@
   <div class="ctl"><div class="seg" id="rounds" role="group" aria-label="Rounds of message passing"><button type="button" data-r="1">1 round</button><button type="button" data-r="2">2 rounds</button><button type="button" data-r="3" aria-pressed="true">3 rounds</button></div><p id="reach" class="read"></p></div>
   <div class="split">
     <div><h3>What nodes hold after each round</h3>
-    <p class="note">The strongest pattern in the 128 hidden values at 14:00, ranked within the site. Neighbours grow more distinct for two rounds, then settle back in the third.</p>
+    <p class="note">The strongest pattern in the 128 hidden values at 14:00, ranked within the site. Neighbours grow a little more distinct in the first two rounds, then settle back in the third.</p>
     <div class="four" id="layers"></div></div>
     <div><h3>Cut one edge type, see what breaks</h3>
-    <p class="note">Error on the 45 unseen sites after removing a relation from the trained model. Intact, it is 0.83 °C.</p>
+    <p class="note">Error on the 77 unseen sites after removing a relation from the trained model. Intact, it is 0.25 °C.</p>
     <div class="bars" id="knock"></div>
-    <p class="note">Shade edges matter little here because radiant temperature, already an input, has shade in it.</p></div>
+    <p class="note">Links between neighbouring points carry most of what the graph adds. Shade edges matter little here because radiant temperature, already an input, has shade in it.</p></div>
   </div>
   <div class="split">
     <div><h3>Paths along the wind edges</h3>
@@ -70,10 +71,10 @@
     <div><h3>Latent space: what the network remembers</h3>
     <div class="stage sq"><canvas id="v5" tabindex="0" role="img" aria-label="Three-dimensional projection of 5,000 node states"></canvas></div>
     <div class="ctl"><div class="seg" id="lat" role="group" aria-label="Colour by"><button type="button" data-k="utci" aria-pressed="true">Heat index</button><button type="button" data-k="svf">Sky view</button><button type="button" data-k="shade">Shade</button></div><span id="latkey" class="key-ramp"></span></div>
-    <p class="note">5,000 of 15,108 nodes from unseen sites, 256 values each, projected to three axes. Nearby points are places the model treats as alike.</p></div>
+    <p class="note">5,000 of 23,331 nodes from unseen sites, 256 values each, projected to three axes. Nearby points are places the model treats as alike.</p></div>
   </div>
   <div><h3>Six families of place</h3>
-  <p class="note">Grouped by the model’s own memory, without labels. Press one to find it in the latent space. The three hottest families come from only three to five sites each, so they record a hot day as much as a kind of form.</p>
+  <p class="note">Grouped by the model’s own memory, without labels. Press one to find it in the latent space. The hottest family is a single site on one very hot day, and the coolest comes from only seven sites, so both record weather as much as form.</p>
   <div class="fam" id="fam"></div></div>
 </section>
 
@@ -92,10 +93,10 @@
 
 <section id="validation">
   <div class="head"><h2>05 — Model Validation</h2>
-  <p>Forty-five sites were held back from training. On them, two predictions in three land within half a degree of the full Radiance and EnergyPlus simulation. The reference is simulation, not field measurement.</p></div>
+  <p>Seventy-seven real sites were held back from training. On them, 96% of predictions land within half a degree of the full Radiance and EnergyPlus simulation. The reference is simulation, not field measurement.</p></div>
   <div class="split">
-    <div><h3>Prediction against simulation</h3><p class="note">166,188 site-hours. Brighter cells hold more of them.</p><canvas id="dens" class="plot sqp" role="img" aria-label="Density plot of predicted against simulated heat index, close to the diagonal"></canvas></div>
-    <div><h3>Error by hour</h3><p class="note">RMSE, °C. Weakest from noon to 15:00, when radiation is strongest.</p><div class="cols" id="hourly"></div>
+    <div><h3>Prediction against simulation</h3><p class="note">256,641 point-hours. Brighter cells hold more of them.</p><canvas id="dens" class="plot sqp" role="img" aria-label="Density plot of predicted against simulated heat index, close to the diagonal"></canvas></div>
+    <div><h3>Error by hour</h3><p class="note">RMSE, °C. Weakest early and late, when the sun is low.</p><div class="cols" id="hourly"></div>
       <h3>Error by site</h3><p class="note">RMSE, °C, one bar per unseen site, best to worst.</p><div class="cols thin" id="sites"></div></div>
   </div>
   <h3>Where the error sits</h3>
@@ -105,40 +106,40 @@
   <h3>How far to trust it</h3>
   <div class="split">
     <div><div class="bars" id="bench"></div></div>
-    <div class="prose"><p>With radiant temperature taken from the simulation, a plain network that ignores the graph does better still. Most of the answer is already in that one input.</p>
-    <p>A design tool has no simulation to draw on and must estimate radiant temperature. Given estimates, the original model reads about 2.6 °C too cool. Retrained on them, it recovers to 1.22 °C, level with the plain network on average and slightly better on 33 of 45 sites.</p></div>
+    <div class="prose"><p>With radiant temperature taken from the simulation, a plain network that ignores the graph does better still: 0.18 against 0.25 °C. Most of the answer is already in that one input.</p>
+    <p>A design tool has no simulation to draw on. It estimates radiant temperature from geometry, sun and sky. Given those estimates, this model reaches 0.64 °C and the plain network 0.67 °C, a small lead. Run through the whole tool, with its own grid and shading, twelve test scenes came out at about 1 °C.</p>
+    <p>Thirteen older test sites are left out because their humidity sensors were faulty. The model never learned such readings: with them included, its error on the 45 older sites rises from 0.26 to 1.90 °C. Of the 45 newer sites, 34 share a weather station with a training site, so their scores may flatter it. It has only seen June to August.</p></div>
   </div>
   <details><summary>Numbers as a table</summary><div class="scroll"><table id="tab"></table></div></details>
 </section>
 
 <section id="design">
   <div class="head"><h2>06 — Design Feedback Loop</h2>
-  <p>Same footprint area, three arrangements. Raise the buildings, add trees, and the retrained model answers with a new field. Taller courts come out coolest, and the first dozen trees do most of the work.</p></div>
+  <p>Same footprint area, three arrangements. Raise the buildings, add trees, and the model answers with a new field. Tall towers with the most trees come out coolest. For slabs, height hardly matters; trees help every arrangement.</p></div>
   <div class="split wide-l">
     <div class="stage tall"><canvas id="v7" tabindex="0" role="img" aria-label="Design variant with predicted heat field"></canvas></div>
     <div class="side">
       <div class="seg" id="lay" role="group" aria-label="Arrangement"></div>
       <div class="ctl col"><label>Storeys <input type="range" id="fl" min="0" max="5" value="2"><output id="ofl"></output></label><label>Trees <input type="range" id="tr" min="0" max="4" value="2"><output id="otr"></output></label></div>
       <p class="big" id="delta"></p><p class="note" id="dnote"></p>
-      <div id="seeds" class="seeds"></div>
       <span id="dkey" class="key-ramp"></span>
     </div>
   </div>
   <h3>The whole design space</h3>
   <p class="note">Change in day-mean heat index against two-storey slabs without trees, °C. Each cell is one design; press it to build it above.</p>
   <div class="trio" id="space"></div>
-  <p class="note">Hypothetical 80 m sites on a July day, average of three trained models. All three agree that trees cool. They disagree on how much height helps: one finds almost no effect. Read the pattern, not the decimals.</p>
-  <h3>One hundred designs the search kept</h3>
+  <p class="note">Hypothetical 80 m sites on a July day, one trained model. Many neighbouring cells differ by less than the model’s own error, so read the pattern, not the decimals.</p>
+  <h3>The 105 designs the search kept</h3>
   <p class="note">An evolutionary search (NSGA-II, 40 designs over 50 generations) balanced heat, exposure along a walking route and canopy, for three routes. Dashed line: the route. Yellow: buildings. Teal: trees.</p>
   <div id="evo"></div>
   <div class="split">
-    <div><h3>What the search gained</h3><p class="note">Lowest canopy share among the surviving designs, by generation.</p><canvas id="gen" class="plot" role="img" aria-label="Lowest surviving canopy share by generation for three routes"></canvas></div>
-    <div class="prose"><p>Sparse designs died out: the lowest canopy share among survivors rose from 0.9% of the site to between 3.5 and 4.7%. Mean heat index barely moved: 36.29 to 36.25 °C at best. The search was free to place only two buildings and a few trees, and it ran on the original model before retraining, so its temperatures read low.</p>
-    <p>The useful result is the loop itself: a design changes, the graph is rebuilt, and a new field returns fast enough to search two thousand variants in three to just over four minutes.</p></div>
+    <div><h3>What the search gained</h3><p class="note">Highest canopy share among the feasible designs, by generation.</p><canvas id="gen" class="plot" role="img" aria-label="Highest canopy share by generation for three routes"></canvas></div>
+    <div class="prose"><p>The best mean heat index fell from 35.7 °C to between 35.1 and 35.3 °C, and the best heat exposure along the walking route by about a fifth to a quarter. The highest canopy share rose from 3.3% of the site to between 4.7 and 4.9%. The gains are modest, and the search could place only two buildings and a few trees.</p>
+    <p>The useful result is the loop itself: a design changes, the graph is rebuilt, and a new field returns fast enough to search two thousand variants in eight to eleven minutes on a laptop.</p></div>
   </div>
 </section>
 </main>
-<footer><p>Model: physics-informed spatio-temporal graph network, relational graph convolution and LSTM, 1.25 million parameters. Heat index: Universal Thermal Climate Index (UTCI), summer days, 08:00 to 18:00.</p><p>Building footprints © OpenStreetMap contributors. Canopy height: ETH Global Canopy Height 2020. Weather: CWB and MOENV stations, Hsinchu typical year. Simulation: Radiance and EnergyPlus through Ladybug Tools. Only about 14% of footprints carry a mapped height; the rest use a default.</p></footer>
+<footer><p>Model: physics-informed spatio-temporal graph network, relational graph convolution and LSTM, 1.25 million parameters. Heat index: Universal Thermal Climate Index (UTCI), summer days, 08:00 to 18:00.</p><p>Trained on 210 real sites in Hsinchu and 96 design variants. Building heights in Hsinchu: NLSC 3D building data. The 32 older test sites use footprints © OpenStreetMap contributors, where most heights are a default. The map’s grey columns are OpenStreetMap building density. Canopy height: ETH Global Canopy Height 2020. Weather: CWB and MOENV stations, matched to each site; where a humidity sensor was faulty, a sound neighbour or CWB monthly averages replaced it. Simulation: Radiance and EnergyPlus through Ladybug Tools.</p></footer>
 <div id="tip" role="status" hidden></div>
 <p id="load">Loading model results…</p>
 <script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
